@@ -1,6 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { motion } from 'motion/react'
-import { supabaseConfigured } from './lib/supabase'
+import type { User } from '@supabase/supabase-js'
+import {
+  completeMagicLink,
+  sendMagicLink,
+  supabase,
+  supabaseConfigured,
+  syncTaskHistory,
+} from './lib/supabase'
+import type { LocalTaskHistory } from './lib/supabase'
 import {
   AppWindow, Bell, ChevronRight, CircleStop, Clock3, History, Home, Languages,
   Mic, MicOff, Search, Settings, ShieldCheck, Sparkles, Square,
@@ -10,6 +18,27 @@ import './index.css'
 
 type Screen = 'home' | 'apps' | 'tasks' | 'history' | 'settings'
 type VoiceState = 'idle' | 'listening' | 'processing' | 'working' | 'success' | 'error'
+const HISTORY_STORAGE_KEY = 'rixa.taskHistory.v1'
+const HISTORY_SYNC_CONSENT_KEY = 'rixa.historySyncConsent.v1'
+
+function readLocalHistory(): LocalTaskHistory[] {
+  try {
+    const stored = window.localStorage.getItem(HISTORY_STORAGE_KEY)
+    if (!stored) return []
+    const parsed: unknown = JSON.parse(stored)
+    if (!Array.isArray(parsed) || !parsed.every((item) =>
+      item && typeof item.id === 'string'
+      && typeof item.request === 'string'
+      && typeof item.appName === 'string'
+      && typeof item.status === 'string'
+      && typeof item.createdAt === 'string',
+    )) throw new Error('Saved task history has an invalid format')
+    return parsed
+  } catch (error) {
+    console.error('Unable to read local task history', error)
+    return []
+  }
+}
 
 const apps = [
   { name: 'Microsoft Excel', status: 'Not detected', tone: 'muted', actions: 'Open · Read · Create', setup: 'Install Excel or Microsoft 365' },
@@ -42,11 +71,24 @@ function App() {
   const [search, setSearch] = useState('')
   const [offline, setOffline] = useState(false)
   const [toast, setToast] = useState('')
+  const [user, setUser] = useState<User | null>(null)
+  const [email, setEmail] = useState('')
+  const [magicLinkSent, setMagicLinkSent] = useState(false)
+  const [authBusy, setAuthBusy] = useState(false)
+  const [syncBusy, setSyncBusy] = useState(false)
+  const [syncConsentUserId, setSyncConsentUserId] = useState(
+    () => window.localStorage.getItem(HISTORY_SYNC_CONSENT_KEY) ?? '',
+  )
+  const syncEnabled = Boolean(user && syncConsentUserId === user.id)
+  const [historyItems, setHistoryItems] = useState<LocalTaskHistory[]>(readLocalHistory)
+  const [historySearch, setHistorySearch] = useState('')
   const recognitionRef = useRef<any>(null)
   const finalTranscriptRef = useRef('')
   const intentionalStopRef = useRef(false)
   const restartTimerRef = useRef<number | null>(null)
   const recognitionFailedRef = useRef(false)
+
+  const notify = (message: string) => setToast(message)
 
   useEffect(() => {
     if (!toast) return
@@ -54,13 +96,109 @@ function App() {
     return () => window.clearTimeout(timeout)
   }, [toast])
 
+  useEffect(() => {
+    if (!supabase) return
+    let active = true
+    void supabase.auth.getSession().then(({ data, error }) => {
+      if (!active) return
+      if (error) notify(`Could not restore Supabase session: ${error.message}`)
+      else setUser(data.session?.user ?? null)
+    })
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      setUser(session?.user ?? null)
+    })
+    const removeAuthCallback = window.rixa?.onAuthCallback((url) => {
+      void completeMagicLink(url).catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : 'The sign-in link could not be verified'
+        notify(`Sign-in failed: ${message}`)
+      })
+    })
+    return () => {
+      active = false
+      subscription.unsubscribe()
+      removeAuthCallback?.()
+    }
+  }, [])
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(historyItems))
+    } catch (error) {
+      console.error('Unable to save local task history', error)
+    }
+  }, [historyItems])
+
   useEffect(() => () => {
     intentionalStopRef.current = true
     if (restartTimerRef.current !== null) window.clearTimeout(restartTimerRef.current)
     recognitionRef.current?.abort?.()
   }, [])
 
-  const notify = (message: string) => setToast(message)
+  const requestMagicLink = async () => {
+    const address = email.trim()
+    if (!address || !supabase) {
+      notify(supabase ? 'Enter your email address first' : 'Supabase is not configured')
+      return
+    }
+    setAuthBusy(true)
+    try {
+      await sendMagicLink(address)
+      setMagicLinkSent(true)
+      notify('Sign-in link sent. Open it on this device to sign in.')
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not send sign-in link'
+      notify(`Sign-in failed: ${message}`)
+    } finally {
+      setAuthBusy(false)
+    }
+  }
+
+  const signOut = async () => {
+    if (!supabase) return
+    const { error } = await supabase.auth.signOut()
+    if (error) notify(`Sign-out failed: ${error.message}`)
+  }
+
+  const setHistorySyncConsent = (enabled: boolean) => {
+    if (enabled && !user) {
+      notify('Sign in before enabling history sync')
+      return
+    }
+    try {
+      const consentUserId = enabled ? user?.id ?? '' : ''
+      window.localStorage.setItem(HISTORY_SYNC_CONSENT_KEY, consentUserId)
+      setSyncConsentUserId(consentUserId)
+    } catch (error) {
+      console.error('Unable to save history sync preference', error)
+      notify('Could not save the sync preference')
+    }
+  }
+
+  const syncHistory = async () => {
+    if (!user || !syncEnabled) {
+      notify('Sign in and enable history sync before syncing')
+      return
+    }
+    if (!supabase) {
+      notify('Supabase is not configured')
+      return
+    }
+    setSyncBusy(true)
+    try {
+      const remoteHistory = await syncTaskHistory(user.id, historyItems)
+      const merged = new Map(historyItems.map((item) => [item.id, item]))
+      remoteHistory.forEach((item) => merged.set(item.id, item))
+      setHistoryItems([...merged.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)))
+      notify(remoteHistory.length
+        ? `Synced ${remoteHistory.length} request${remoteHistory.length === 1 ? '' : 's'}`
+        : 'No task history to sync yet')
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not sync task history'
+      notify(`Sync failed: ${message}`)
+    } finally {
+      setSyncBusy(false)
+    }
+  }
 
   const stopVoice = () => {
     intentionalStopRef.current = true
@@ -149,6 +287,13 @@ function App() {
     const text = request.trim()
     if (!text) return notify(language === 'ta' ? 'கோரிக்கையை எழுதவும்' : 'Enter a request first')
     setRecognized(text)
+    setHistoryItems((items) => [{
+      id: crypto.randomUUID(),
+      request: text,
+      appName: 'Not selected',
+      status: 'Request received',
+      createdAt: new Date().toISOString(),
+    }, ...items])
     setVoiceState('processing')
     window.setTimeout(() => setVoiceState('working'), 450)
   }
@@ -276,20 +421,34 @@ function App() {
     </section>
   )
 
-  const renderHistory = () => (
-    <section className="page">
-      <div className="page-heading"><div><span className="eyebrow">LOCAL STORAGE</span><h2>Task history</h2></div></div>
-      <div className="search-row"><Search size={17}/><input placeholder="Search requests, apps, or status..."/></div>
-      <div className="history-table glass">
-        <div className="table-head"><span>Request</span><span>App</span><span>Date</span><span>Status</span><span></span></div>
-        {[
-          ['Create a monthly sales report','Excel','Today, 09:42','Demo'],
-          ['Export presentation slides','PowerPoint','Yesterday','Demo'],
-          ['Open project workspace','Unity','Yesterday','Demo'],
-        ].map((row) => <div className="table-row" key={row[0]}><strong>{row[0]}</strong><span>{row[1]}</span><span>{row[2]}</span><StatusPill status={row[3]} tone="muted"/><button aria-label="More options"><ChevronRight size={16}/></button></div>)}
-      </div>
-    </section>
-  )
+  const renderHistory = () => {
+    const visibleHistory = historyItems.filter((item) =>
+      `${item.request} ${item.appName} ${item.status}`.toLowerCase().includes(historySearch.toLowerCase()),
+    )
+    return (
+      <section className="page">
+        <div className="page-heading"><div><span className="eyebrow">LOCAL STORAGE</span><h2>Task history</h2></div></div>
+        <div className="search-row"><Search size={17}/><input value={historySearch} onChange={(event) => setHistorySearch(event.target.value)} placeholder="Search requests, apps, or status..."/></div>
+        <div className="history-table glass">
+          <div className="table-head"><span>Request</span><span>App</span><span>Date</span><span>Status</span><span></span></div>
+          {visibleHistory.map((item) => (
+            <div className="table-row" key={item.id}>
+              <strong>{item.request}</strong><span>{item.appName}</span>
+              <span>{new Date(item.createdAt).toLocaleString()}</span>
+              <StatusPill status={item.status} tone="muted"/><span/>
+            </div>
+          ))}
+          {[
+            ['Create a monthly sales report','Excel','Today, 09:42','Demo'],
+            ['Export presentation slides','PowerPoint','Yesterday','Demo'],
+            ['Open project workspace','Unity','Yesterday','Demo'],
+          ].filter((row) => row.join(' ').toLowerCase().includes(historySearch.toLowerCase()))
+            .map((row) => <div className="table-row" key={row[0]}><strong>{row[0]}</strong><span>{row[1]}</span><span>{row[2]}</span><StatusPill status={row[3]} tone="muted"/><span/></div>)}
+          {visibleHistory.length === 0 && <div className="history-empty">No saved requests match your search. Demo rows are examples only.</div>}
+        </div>
+      </section>
+    )
+  }
 
   const renderSettings = () => (
     <section className="page">
@@ -299,7 +458,23 @@ function App() {
         <div className="settings-content">
           <section className="settings-card glass"><h3><Languages size={18}/> Language & region</h3><p>Choose the language used for labels and speech recognition.</p><div className="segmented"><button className={language === 'en' ? 'active' : ''} onClick={() => setLanguage('en')}>English</button><button className={language === 'ta' ? 'active' : ''} onClick={() => setLanguage('ta')}>தமிழ்</button></div></section>
           <section className="settings-card glass"><h3><Mic size={18}/> Voice input</h3><p>Web Speech API is used first. No raw audio is saved by default.</p><label className="toggle-row"><span><strong>Microphone access</strong><small>Use browser speech recognition</small></span><input type="checkbox" defaultChecked/><i/></label></section>
-          <section className="settings-card glass"><h3><ShieldCheck size={18}/> Privacy & storage</h3><p>Your data stays on this device unless you enable a sync connector.</p><label className="toggle-row"><span><strong>Supabase connection</strong><small>{supabaseConfigured ? 'Configured · sync disabled' : 'Not configured'}</small></span><input type="checkbox" checked={false} readOnly/><i/></label><label className="toggle-row"><span><strong>Save task history</strong><small>Stored locally</small></span><input type="checkbox" defaultChecked/><i/></label></section>
+          <section className="settings-card glass">
+            <h3><ShieldCheck size={18}/> Supabase cloud sync</h3>
+            <p>Sign in with an email link. Demo history is never uploaded; only requests you submit are eligible for manual sync.</p>
+            {!supabaseConfigured ? <div className="sync-notice">Add the Supabase URL and publishable key in .env.local, then restart the app.</div> : user ? (
+              <div className="account-row"><span><strong>Signed in</strong><small>{user.email}</small></span><button className="secondary-button" onClick={() => void signOut()}>Sign out</button></div>
+            ) : (
+              <div className="magic-link-form">
+                <label htmlFor="sync-email">Email address</label>
+                <div><input id="sync-email" type="email" autoComplete="email" value={email} onChange={(event) => { setEmail(event.target.value); setMagicLinkSent(false) }} placeholder="you@example.com"/><button className="secondary-button" disabled={authBusy} onClick={() => void requestMagicLink()}>{authBusy ? 'Sending...' : 'Send sign-in link'}</button></div>
+                {magicLinkSent && <small>Check your email and open the link on this device.</small>}
+              </div>
+            )}
+            <label className="toggle-row sync-consent"><span><strong>Allow task-history sync</strong><small>Shares submitted request text with your signed-in Supabase account only when you press Sync.</small></span><input type="checkbox" checked={syncEnabled} disabled={!user} onChange={(event) => setHistorySyncConsent(event.target.checked)}/><i/></label>
+            <button className="primary-button sync-button" disabled={!user || !syncEnabled || syncBusy} onClick={() => void syncHistory()}>{syncBusy ? 'Syncing...' : 'Sync local request history'}</button>
+            {!user && <small className="sync-footnote">Sign in first. SQL migration and the `rixaal://auth/callback` redirect must be configured in Supabase.</small>}
+          </section>
+          <section className="settings-card glass"><h3><ShieldCheck size={18}/> Privacy & storage</h3><p>Task history is stored on this device. Cloud sync requires sign-in and your explicit opt-in.</p><label className="toggle-row"><span><strong>Save task history</strong><small>Stored locally</small></span><input type="checkbox" defaultChecked/><i/></label></section>
           <section className="settings-card glass"><h3><Zap size={18}/> Offline integrations</h3><p>Optional setup for local, no-API-key assistance.</p><button className="setup-row" onClick={() => setOffline(!offline)}><span><strong>Ollama</strong><small>{offline ? 'Demo status: offline' : 'Not connected · setup required'}</small></span><ChevronRight size={16}/></button><button className="setup-row" onClick={() => notify('whisper.cpp setup guide is not included in this demo')}><span><strong>whisper.cpp</strong><small>Optional offline speech engine</small></span><ChevronRight size={16}/></button></section>
         </div>
       </div>

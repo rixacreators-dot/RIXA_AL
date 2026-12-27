@@ -31,7 +31,13 @@
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true
-    }
+    },
+    "protocols": [
+      {
+        "name": "RIXA AL Authentication",
+        "schemes": ["rixaal"]
+      }
+    ]
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.121.0",

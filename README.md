@@ -15,14 +15,17 @@ A polished Windows desktop voice assistant prototype built with Electron, React,
 - Electron main/preload architecture with `contextIsolation`, disabled `nodeIntegration`, and narrow IPC
 - Electron Builder Windows NSIS packaging configuration
 - Reduced-motion and basic keyboard/focus support
+- Local submitted-request history with optional, user-triggered Supabase sync
+- Supabase email magic-link sign-in and row-level-security migration
 
 ## Demo or setup-dependent features
 
-- App cards and history are clearly marked demo data.
+- App cards and example activity remain demo data; they are never uploaded.
 - No real Excel, PowerPoint, Photoshop, Premiere Pro, Unity, CorelDRAW, Ollama, or whisper.cpp automation is claimed.
 - A live Windows app scan and secure connector registry are not yet implemented.
-- Task history currently uses UI state/local browser storage patterns and should be backed by SQLite before production use.
+- Task history is stored in local browser storage, not SQLite.
 - Whisper.cpp and Ollama are optional setup targets, not active integrations.
+- Supabase sync requires the SQL migration and the custom redirect URL below. Sync is off by default and requires a signed-in user plus an explicit sync action.
 
 ## Install and run
 
@@ -53,6 +56,17 @@ npm run dist
 ```
 
 The Windows installer is created in `release\RIXA-AL-Setup-<version>.exe`.
+
+## Supabase setup
+
+1. In the Supabase SQL Editor, run [`supabase/migrations/20261227000000_task_history.sql`](./supabase/migrations/20261227000000_task_history.sql). It creates a user-scoped `task_history` table with row-level security.
+2. In **Authentication → URL Configuration → Redirect URLs**, allow `rixaal://auth/callback`.
+3. Enable email sign-in in **Authentication → Providers → Email**.
+4. Copy `.env.example` to `.env.local` and set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` to the project's URL and publishable key. Never use a service-role key in this desktop app.
+5. Restart `npm run dev` (or rebuild the installer after setting environment values).
+6. In RIXA AL **Settings → Supabase cloud sync**, request a magic link and open it on the same computer. Opt in to task-history sync, then choose **Sync local request history**.
+
+Only requests explicitly submitted in the app are eligible for sync. Demo rows are never uploaded. Sync merges the signed-in user's cloud rows with local submitted requests; RLS prevents access to other users' rows. Email links rely on the installed app's `rixaal://` protocol registration.
 
 ## Security model
 

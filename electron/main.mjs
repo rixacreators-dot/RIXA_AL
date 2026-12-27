@@ -3,9 +3,40 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const protocolUrl = /^rixaal:\/\/auth\/callback(?:[/?#]|$)/i
+let mainWindow
+let pendingAuthUrl
+
+function deliverAuthUrl(url) {
+  if (!protocolUrl.test(url)) return
+  if (!mainWindow || mainWindow.webContents.isLoading()) {
+    pendingAuthUrl = url
+    return
+  }
+  mainWindow.webContents.send('rixa:auth-callback', url)
+}
+
+const hasSingleInstanceLock = app.requestSingleInstanceLock()
+if (!hasSingleInstanceLock) {
+  app.quit()
+} else {
+  app.on('second-instance', (_event, commandLine) => {
+    const url = commandLine.find((argument) => protocolUrl.test(argument))
+    if (url) deliverAuthUrl(url)
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore()
+      mainWindow.focus()
+    }
+  })
+
+  app.on('open-url', (event, url) => {
+    event.preventDefault()
+    deliverAuthUrl(url)
+  })
+}
 
 function createWindow() {
-  const win = new BrowserWindow({
+  mainWindow = new BrowserWindow({
     width: 1280,
     height: 800,
     minWidth: 980,
@@ -21,10 +52,17 @@ function createWindow() {
     },
   })
 
+  mainWindow.webContents.on('did-finish-load', () => {
+    if (pendingAuthUrl) {
+      mainWindow.webContents.send('rixa:auth-callback', pendingAuthUrl)
+      pendingAuthUrl = undefined
+    }
+  })
+
   if (!app.isPackaged) {
-    win.loadURL('http://localhost:5173')
+    mainWindow.loadURL('http://localhost:5173')
   } else {
-    win.loadFile(path.join(__dirname, '../dist/index.html'))
+    mainWindow.loadFile(path.join(__dirname, '../dist/index.html'))
   }
 }
 
@@ -40,12 +78,21 @@ ipcMain.handle('rixa:open-external', async (_event, url) => {
   return true
 })
 
-app.whenReady().then(() => {
-  createWindow()
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+if (hasSingleInstanceLock) {
+  app.whenReady().then(() => {
+    if (process.defaultApp && process.argv.length >= 2) {
+      app.setAsDefaultProtocolClient('rixaal', process.execPath, [path.resolve(process.argv[1])])
+    } else {
+      app.setAsDefaultProtocolClient('rixaal')
+    }
+    createWindow()
+    const initialAuthUrl = process.argv.find((argument) => protocolUrl.test(argument))
+    if (initialAuthUrl) deliverAuthUrl(initialAuthUrl)
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    })
   })
-})
+}
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
