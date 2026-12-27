@@ -1,6 +1,6 @@
 # RIXA AL
 
-A polished Windows desktop voice assistant prototype built with Electron, React, TypeScript, Vite, Tailwind CSS, Lucide, and Framer Motion.
+A Windows desktop voice assistant prototype with a React, TypeScript, and Vite frontend. Electron remains the current full-featured shell; an incremental PySide6 + Qt WebEngine shell is being introduced without replacing the UI.
 
 ## Features implemented
 
@@ -11,6 +11,7 @@ A polished Windows desktop voice assistant prototype built with Electron, React,
 - Recognized-word preview and a fast local request planner
 - Stop/cancel controls for voice listening and pending requests
 - Electron main/preload architecture with `contextIsolation`, disabled `nodeIntegration`, and narrow IPC
+- Experimental PySide6 + Qt WebEngine shell that hosts the same built frontend and reports its shell through QWebChannel
 - Electron Builder Windows NSIS packaging configuration
 - Reduced-motion and basic keyboard/focus support
 - Local submitted-request history with optional, user-triggered Supabase sync
@@ -45,6 +46,20 @@ npm run dev
 ```
 
 The Vite UI is available at `http://localhost:5173`. Electron opens automatically after Vite is ready.
+
+## Experimental PySide6 desktop shell
+
+The PySide6 shell is an incremental migration. It loads the existing production frontend through a loopback-only local server on a stable origin and preserves the RIXA AL UI. Existing app connectors, Ollama, Blender execution, and Supabase deep-link handling remain on the Electron shell until their Python equivalents are migrated and verified. Browser-local history in PySide6 is isolated from Electron history until the planned SQLite migration; neither store is overwritten.
+
+Prerequisites: Python 3.12 or newer, Node.js, and npm.
+
+```powershell
+py -m pip install -r requirements-desktop.txt
+npm run build
+npm run desktop:pyside
+```
+
+The browser preview and `npm run dev` Electron development workflow remain available. The initial PySide6 shell only verifies its Qt WebChannel host connection; it does not yet expose privileged app actions.
 
 For free local Blender scene planning, install and start Ollama, then download a model:
 

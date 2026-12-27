@@ -46,6 +46,12 @@ interface DetectedApp {
 
 interface Window {
   rixa?: RixaAPI
+  rixaHostInfo?: {
+    name: string
+    platform: string
+    isDesktop: boolean
+    shell: 'pyside6'
+  }
 }
 
 interface ImportMetaEnv {

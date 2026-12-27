@@ -20,8 +20,16 @@ import './index.css'
 
 type Screen = 'home' | 'apps' | 'tasks' | 'history' | 'settings'
 type VoiceState = 'idle' | 'listening' | 'processing' | 'working' | 'success' | 'error'
+type DesktopShell = 'browser' | 'electron' | 'pyside6'
 const HISTORY_STORAGE_KEY = 'rixa.taskHistory.v1'
 const HISTORY_SYNC_CONSENT_KEY = 'rixa.historySyncConsent.v1'
+
+function detectDesktopShell(): DesktopShell {
+  if (window.rixa) return 'electron'
+  if (window.rixaHostInfo?.shell === 'pyside6'
+    || new URLSearchParams(window.location.search).get('shell') === 'pyside6') return 'pyside6'
+  return 'browser'
+}
 
 function readLocalHistory(): LocalTaskHistory[] {
   try {
@@ -56,6 +64,7 @@ function StatusPill({ status, tone = 'good' }: { status: string; tone?: 'good' |
 
 function App() {
   const [screen, setScreen] = useState<Screen>('home')
+  const [desktopShell, setDesktopShell] = useState<DesktopShell>(detectDesktopShell)
   const [language, setLanguage] = useState<'en' | 'ta'>('en')
   const [voiceState, setVoiceState] = useState<VoiceState>('idle')
   const [request, setRequest] = useState('')
@@ -91,6 +100,13 @@ function App() {
   const recognitionFailedRef = useRef(false)
 
   const notify = (message: string) => setToast(message)
+
+  useEffect(() => {
+    const handleHostReady = () => setDesktopShell(detectDesktopShell())
+    window.addEventListener('rixa-host-ready', handleHostReady)
+    handleHostReady()
+    return () => window.removeEventListener('rixa-host-ready', handleHostReady)
+  }, [])
 
   const refreshApps = async () => {
     if (!window.rixa) {
@@ -172,6 +188,10 @@ function App() {
   }, [])
 
   const requestMagicLink = async () => {
+    if (desktopShell === 'pyside6') {
+      notify('Supabase sign-in is not connected to the PySide6 shell yet. Use the Electron app for cloud sync.')
+      return
+    }
     const address = email.trim()
     if (!address || !supabase) {
       notify(supabase ? 'Enter your email address first' : 'Supabase is not configured')
@@ -213,6 +233,10 @@ function App() {
   }
 
   const syncHistory = async () => {
+    if (desktopShell === 'pyside6') {
+      notify('Cloud history sync is not connected to the PySide6 shell yet.')
+      return
+    }
     if (!user || !syncEnabled) {
       notify('Sign in and enable history sync before syncing')
       return
@@ -395,6 +419,11 @@ function App() {
   }
 
   const startVoice = () => {
+    if (desktopShell === 'pyside6') {
+      setVoiceState('error')
+      notify('Voice services are still being migrated. Type your request for now.')
+      return
+    }
     const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
     if (!SpeechRecognition) {
       setVoiceState('error')
@@ -492,10 +521,13 @@ function App() {
 
         <div className="orb-wrap">
           <motion.button
-            aria-label={voiceState === 'listening'
-              ? (language === 'ta' ? 'கேட்பதை நிறுத்து' : 'Stop listening')
-              : (language === 'ta' ? 'குரல் உள்ளீட்டை தொடங்கு' : 'Start voice input')}
+            aria-label={desktopShell === 'pyside6'
+              ? 'Voice input is not available in this migration phase'
+              : voiceState === 'listening'
+                ? (language === 'ta' ? 'கேட்பதை நிறுத்து' : 'Stop listening')
+                : (language === 'ta' ? 'குரல் உள்ளீட்டை தொடங்கு' : 'Start voice input')}
             className={`voice-orb ${voiceState}`}
+            disabled={desktopShell === 'pyside6'}
             onClick={voiceState === 'listening' ? stopVoice : startVoice}
             whileTap={{ scale: 0.96 }}
           >
@@ -504,14 +536,15 @@ function App() {
             {voiceState === 'listening' ? <MicOff size={36}/> : <Mic size={36}/>}
           </motion.button>
           <div className="voice-label">
-            <strong>{voiceState === 'idle' ? (language === 'ta' ? 'நான் கேட்கிறேன்' : 'Tap to speak') :
+            <strong>{desktopShell === 'pyside6' ? 'Voice setup pending' : voiceState === 'idle' ? (language === 'ta' ? 'நான் கேட்கிறேன்' : 'Tap to speak') :
               voiceState === 'listening' ? (language === 'ta' ? 'கேட்கிறது...' : 'Listening...') :
               voiceState === 'processing' ? (language === 'ta' ? 'புரிந்துகொள்ளப்படுகிறது...' : 'Understanding...') :
               voiceState === 'working' ? (language === 'ta' ? 'திட்டம் தயாராகிறது...' : 'Preparing plan...') :
               voiceState === 'success' ? (language === 'ta' ? 'திட்டம் தயார்' : 'Plan ready') :
               (language === 'ta' ? 'மீண்டும் முயலவும்' : 'Try again')}</strong>
-            <span>{voiceState === 'idle'
-              ? (language === 'ta' ? 'தமிழ் அல்லது English' : 'English or Tamil')
+            <span>{desktopShell === 'pyside6' ? 'Type a request for now'
+              : voiceState === 'idle'
+                ? (language === 'ta' ? 'தமிழ் அல்லது English' : 'English or Tamil')
               : voiceState === 'listening'
                 ? (language === 'ta' ? 'உங்கள் கோரிக்கையை சொல்லுங்கள்' : 'Say your request')
                 : 'RIXA AL'}</span>
@@ -550,12 +583,12 @@ function App() {
         </section>
 
         <section className="panel apps-panel">
-          <div className="panel-head"><div><span>Installed apps</span><small>{!window.rixa ? 'Windows desktop scan required' : appScanError ? 'Scan failed' : appsLoading || !appsScanned ? 'Scanning installed apps...' : 'Windows scan complete'}</small></div><button onClick={() => setScreen('apps')}>Manage</button></div>
+          <div className="panel-head"><div><span>Installed apps</span><small>{!window.rixa ? desktopShell === 'pyside6' ? 'Connector migration pending' : 'Windows desktop scan required' : appScanError ? 'Scan failed' : appsLoading || !appsScanned ? 'Scanning installed apps...' : 'Windows scan complete'}</small></div><button onClick={() => setScreen('apps')}>Manage</button></div>
           <div className="app-status-list">
             {appCatalog.slice(0, 4).map((app) => {
               const detected = installedApps.find((item) => item.id === app.id)
               const label = !window.rixa
-                ? 'Desktop app required'
+                ? desktopShell === 'pyside6' ? 'Connector migration pending' : 'Desktop app required'
                 : appScanError
                   ? 'Scan failed'
                   : appsLoading || !appsScanned
@@ -584,7 +617,8 @@ function App() {
         </button>
       </div>
       <p className="connector-note">Live detection checks known Windows install paths and App Paths registry entries. Supported action today: open the app only.</p>
-      {!window.rixa && <div className="sync-notice">Live app detection and launch work in the installed Windows desktop app, not this browser preview.</div>}
+      {!window.rixa && desktopShell === 'browser' && <div className="sync-notice">Live app detection and launch work in the installed Windows desktop app, not this browser preview.</div>}
+      {!window.rixa && desktopShell === 'pyside6' && <div className="sync-notice">PySide6 desktop shell connected. Existing app actions remain in the Electron shell until they are migrated and verified.</div>}
       {appScanError && <div className="sync-notice">App scan error: {appScanError}</div>}
       <div className="search-row"><Search size={17}/><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search apps..."/></div>
       <div className="apps-grid">
@@ -645,7 +679,7 @@ function App() {
         : taskProposal.mode === 'create-blender-scene' && taskProposal.scenePlan
           ? 'Plan ready'
           : taskProposal.mode === 'create-blender-scene' && !window.rixa
-            ? 'Desktop required'
+              ? desktopShell === 'pyside6' ? 'Connector migration pending' : 'Desktop required'
         : actionAvailable ? 'Ready to run' : appScanPending ? 'Checking app' : 'Not executable'
 
     return (
@@ -696,7 +730,9 @@ function App() {
                         : taskProposal.mode === 'create-blender-scene'
                           ? 'Review the generated scene objects, then choose a save location to create the .blend file.'
                   : !window.rixa
-                    ? 'Use the Windows desktop app to scan installed applications and run this connector.'
+                    ? desktopShell === 'pyside6'
+                      ? 'The PySide6 shell is active. Existing app actions remain in the Electron shell until they are migrated.'
+                      : 'Use the Windows desktop app to scan installed applications and run this connector.'
                     : appScanPending
                       ? 'Checking whether Blender is installed...'
                       : appScanError
@@ -785,17 +821,18 @@ function App() {
           <section className="settings-card glass">
             <h3><ShieldCheck size={18}/> Supabase cloud sync</h3>
             <p>Sign in with an email link. Demo history is never uploaded; only requests you submit are eligible for manual sync.</p>
+            {desktopShell === 'pyside6' && <div className="sync-notice">Cloud sign-in is not migrated to the PySide6 shell yet. Use the Electron desktop app for sign-in and sync.</div>}
             {!supabaseConfigured ? <div className="sync-notice">Add the Supabase URL and publishable key in .env.local, then restart the app.</div> : user ? (
               <div className="account-row"><span><strong>Signed in</strong><small>{user.email}</small></span><button className="secondary-button" onClick={() => void signOut()}>Sign out</button></div>
             ) : (
               <div className="magic-link-form">
                 <label htmlFor="sync-email">Email address</label>
-                <div><input id="sync-email" type="email" autoComplete="email" value={email} onChange={(event) => { setEmail(event.target.value); setMagicLinkSent(false) }} placeholder="you@example.com"/><button className="secondary-button" disabled={authBusy} onClick={() => void requestMagicLink()}>{authBusy ? 'Sending...' : 'Send sign-in link'}</button></div>
+                <div><input id="sync-email" type="email" autoComplete="email" value={email} onChange={(event) => { setEmail(event.target.value); setMagicLinkSent(false) }} placeholder="you@example.com"/><button className="secondary-button" disabled={authBusy || desktopShell === 'pyside6'} onClick={() => void requestMagicLink()}>{authBusy ? 'Sending...' : 'Send sign-in link'}</button></div>
                 {magicLinkSent && <small>Check your email and open the link on this device.</small>}
               </div>
             )}
-            <label className="toggle-row sync-consent"><span><strong>Allow task-history sync</strong><small>Shares submitted request text with your signed-in Supabase account only when you press Sync.</small></span><input type="checkbox" checked={syncEnabled} disabled={!user} onChange={(event) => setHistorySyncConsent(event.target.checked)}/><i/></label>
-            <button className="primary-button sync-button" disabled={!user || !syncEnabled || syncBusy} onClick={() => void syncHistory()}>{syncBusy ? 'Syncing...' : 'Sync local request history'}</button>
+            <label className="toggle-row sync-consent"><span><strong>Allow task-history sync</strong><small>Shares submitted request text with your signed-in Supabase account only when you press Sync.</small></span><input type="checkbox" checked={syncEnabled} disabled={!user || desktopShell === 'pyside6'} onChange={(event) => setHistorySyncConsent(event.target.checked)}/><i/></label>
+            <button className="primary-button sync-button" disabled={!user || !syncEnabled || syncBusy || desktopShell === 'pyside6'} onClick={() => void syncHistory()}>{syncBusy ? 'Syncing...' : 'Sync local request history'}</button>
             {!user && <small className="sync-footnote">Sign in first. SQL migration and the `rixaal://auth/callback` redirect must be configured in Supabase.</small>}
           </section>
           <section className="settings-card glass"><h3><ShieldCheck size={18}/> Privacy & storage</h3><p>Task history is stored on this device. Cloud sync requires sign-in and your explicit opt-in.</p><label className="toggle-row"><span><strong>Save task history</strong><small>Stored locally</small></span><input type="checkbox" defaultChecked/><i/></label></section>
@@ -824,7 +861,7 @@ function App() {
         <div className="sidebar-bottom"><button aria-label="Notifications"><Bell size={18}/><i/></button><div className="avatar">S</div></div>
       </aside>
       <main>
-        <header className="topbar"><div className="breadcrumb"><span>RIXA AL</span><ChevronRight size={14}/><b>{nav.find(n => n.id === screen)?.label}</b></div><div className="top-actions"><StatusPill status={window.rixa ? 'Windows desktop' : 'Browser preview'} tone={window.rixa ? 'good' : 'muted'}/><button className="icon-button" aria-label="Mute"><Volume2 size={17}/></button></div></header>
+        <header className="topbar"><div className="breadcrumb"><span>RIXA AL</span><ChevronRight size={14}/><b>{nav.find(n => n.id === screen)?.label}</b></div><div className="top-actions"><StatusPill status={window.rixa ? 'Windows desktop' : desktopShell === 'pyside6' ? 'PySide6 desktop' : 'Browser preview'} tone={desktopShell === 'browser' ? 'muted' : 'good'}/><button className="icon-button" aria-label="Mute"><Volume2 size={17}/></button></div></header>
         <div className="content">
           {screen === 'home' && renderHome()}
           {screen === 'apps' && renderApps()}

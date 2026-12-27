@@ -8,6 +8,7 @@
     "dev": "concurrently -k \"vite\" \"wait-on http://localhost:5173 && electron .\"",
     "dev:web": "vite",
     "build": "tsc -b && vite build",
+    "desktop:pyside": "py -m desktop.main",
     "lint": "oxlint",
     "test": "node --test electron/appConnectors.test.mjs electron/blenderScene.test.mjs src/lib/taskPlanner.test.mjs",
     "preview": "vite preview",
