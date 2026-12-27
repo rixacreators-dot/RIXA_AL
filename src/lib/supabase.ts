@@ -26,12 +26,12 @@ interface RemoteTaskHistory {
   created_at: string
 }
 
-export async function sendMagicLink(email: string) {
+export async function sendMagicLink(email: string, redirectTo: string) {
   if (!supabase) throw new Error('Supabase is not configured')
   const { error } = await supabase.auth.signInWithOtp({
     email,
     options: {
-      emailRedirectTo: 'rixaal://auth/callback',
+      emailRedirectTo: redirectTo,
       shouldCreateUser: true,
     },
   })

@@ -142,7 +142,8 @@ function App() {
     }
     setAuthBusy(true)
     try {
-      await sendMagicLink(address)
+      const redirectTo = window.rixa ? 'rixaal://auth/callback' : window.location.origin
+      await sendMagicLink(address, redirectTo)
       setMagicLinkSent(true)
       notify('Sign-in link sent. Open it on this device to sign in.')
     } catch (error) {
