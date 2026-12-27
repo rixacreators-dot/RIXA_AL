@@ -1,6 +1,7 @@
 import { app, BrowserWindow, ipcMain, shell } from 'electron'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { findInstalledApp, scanInstalledApps } from './appConnectors.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const protocolUrl = /^rixaal:\/\/auth\/callback(?:[/?#]|$)/i
@@ -76,6 +77,17 @@ ipcMain.handle('rixa:open-external', async (_event, url) => {
   if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return false
   await shell.openExternal(url)
   return true
+})
+
+ipcMain.handle('rixa:scan-apps', () => scanInstalledApps())
+
+ipcMain.handle('rixa:launch-app', async (_event, appId) => {
+  if (typeof appId !== 'string') return { ok: false, message: 'Invalid app selection.' }
+  const executable = await findInstalledApp(appId)
+  if (!executable) return { ok: false, message: 'This app was not detected on this computer.' }
+  const error = await shell.openPath(executable)
+  if (error) return { ok: false, message: `Windows could not open the app: ${error}` }
+  return { ok: true, message: 'Windows accepted the app launch request.' }
 })
 
 if (hasSingleInstanceLock) {

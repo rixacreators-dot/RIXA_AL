@@ -8,23 +8,23 @@ A polished Windows desktop voice assistant prototype built with Electron, React,
 - Home, Apps, Tasks, History, and Settings screens
 - English and Tamil language selection
 - Browser Web Speech API voice input with text fallback
-- Recognized-word preview and typed action-plan flow
-- Review dialog for actions that may create, overwrite, export, or share files
-- Stop/cancel controls and demo undo messaging
-- Honest app detection placeholders: no app is claimed as installed or connected
+- Recognized-word preview and a fast local request planner
+- Stop/cancel controls for voice listening and pending requests
 - Electron main/preload architecture with `contextIsolation`, disabled `nodeIntegration`, and narrow IPC
 - Electron Builder Windows NSIS packaging configuration
 - Reduced-motion and basic keyboard/focus support
 - Local submitted-request history with optional, user-triggered Supabase sync
 - Supabase email magic-link sign-in and row-level-security migration
+- Windows-only detection and allowlisted app launch for Excel, PowerPoint, Photoshop, Premiere Pro, Unity, and CorelDRAW
+- Fast local request matching for app-launch intents; unsupported requests are explicitly rejected instead of simulated
 
 ## Demo or setup-dependent features
 
-- App cards and example activity remain demo data; they are never uploaded.
-- No real Excel, PowerPoint, Photoshop, Premiere Pro, Unity, CorelDRAW, Ollama, or whisper.cpp automation is claimed.
-- A live Windows app scan and secure connector registry are not yet implemented.
+- Recent activity examples remain demo data and are never uploaded.
+- For Excel, PowerPoint, Photoshop, Premiere Pro, Unity, and CorelDRAW, only executable detection and opening the app are implemented. Editing documents, exporting, and other in-app automation are not implemented.
+- Live app detection/launch is available in the Windows Electron build, not the Vercel browser preview.
+- Ollama and whisper.cpp are setup targets, not active integrations.
 - Task history is stored in local browser storage, not SQLite.
-- Whisper.cpp and Ollama are optional setup targets, not active integrations.
 - Supabase sync requires the SQL migration and the custom redirect URL below. Sync is off by default and requires a signed-in user plus an explicit sync action.
 
 ## Install and run
@@ -42,10 +42,10 @@ npm run dev
 
 The Vite UI is available at `http://localhost:5173`. Electron opens automatically after Vite is ready.
 
-To run only the web UI:
+To run only the browser UI:
 
 ```powershell
-npm run dev
+npm run dev:web
 ```
 
 ## Production build

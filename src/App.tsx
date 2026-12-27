@@ -9,8 +9,10 @@ import {
   syncTaskHistory,
 } from './lib/supabase'
 import type { LocalTaskHistory } from './lib/supabase'
+import { appCatalog, createTaskProposal } from './lib/taskPlanner.mjs'
+import type { TaskProposal } from './lib/taskPlanner.mjs'
 import {
-  AppWindow, Bell, ChevronRight, CircleStop, Clock3, History, Home, Languages,
+  AppWindow, Bell, ChevronRight, CircleStop, Clock3, History, Home, Languages, RefreshCw,
   Mic, MicOff, Search, Settings, ShieldCheck, Sparkles, Square,
   Volume2, X, Zap,
 } from 'lucide-react'
@@ -40,15 +42,6 @@ function readLocalHistory(): LocalTaskHistory[] {
   }
 }
 
-const apps = [
-  { name: 'Microsoft Excel', status: 'Not detected', tone: 'muted', actions: 'Open · Read · Create', setup: 'Install Excel or Microsoft 365' },
-  { name: 'Microsoft PowerPoint', status: 'Not detected', tone: 'muted', actions: 'Open · Create · Export', setup: 'Install PowerPoint or Microsoft 365' },
-  { name: 'Adobe Photoshop', status: 'Not detected', tone: 'muted', actions: 'Open · Export', setup: 'Install Photoshop and enable automation' },
-  { name: 'Adobe Premiere Pro', status: 'Not detected', tone: 'muted', actions: 'Open · Export', setup: 'Install Premiere Pro and enable automation' },
-  { name: 'Unity', status: 'Not detected', tone: 'muted', actions: 'Open · Read project', setup: 'Install Unity Hub and a supported editor' },
-  { name: 'CorelDRAW', status: 'Not detected', tone: 'muted', actions: 'Open · Export', setup: 'Install CorelDRAW and enable automation' },
-]
-
 const nav = [
   { id: 'home' as Screen, label: 'Home', icon: Home },
   { id: 'apps' as Screen, label: 'Apps', icon: AppWindow },
@@ -67,10 +60,15 @@ function App() {
   const [voiceState, setVoiceState] = useState<VoiceState>('idle')
   const [request, setRequest] = useState('')
   const [recognized, setRecognized] = useState('')
-  const [reviewOpen, setReviewOpen] = useState(false)
+  const [taskProposal, setTaskProposal] = useState<TaskProposal | null>(null)
   const [search, setSearch] = useState('')
   const [offline, setOffline] = useState(false)
   const [toast, setToast] = useState('')
+  const [installedApps, setInstalledApps] = useState<DetectedApp[]>([])
+  const [appsScanned, setAppsScanned] = useState(false)
+  const [appsLoading, setAppsLoading] = useState(false)
+  const [appScanError, setAppScanError] = useState('')
+  const [launchingAppId, setLaunchingAppId] = useState('')
   const [user, setUser] = useState<User | null>(null)
   const [email, setEmail] = useState('')
   const [magicLinkSent, setMagicLinkSent] = useState(false)
@@ -89,6 +87,41 @@ function App() {
   const recognitionFailedRef = useRef(false)
 
   const notify = (message: string) => setToast(message)
+
+  const refreshApps = async () => {
+    if (!window.rixa) {
+      notify('Live app detection is available in the Windows desktop app.')
+      return
+    }
+    setAppsLoading(true)
+    setAppScanError('')
+    try {
+      setInstalledApps(await window.rixa.scanApps())
+      setAppsScanned(true)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'App scan failed'
+      setAppScanError(message)
+      notify(`App scan failed: ${message}`)
+    } finally {
+      setAppsLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    const desktopApi = window.rixa
+    if (!desktopApi) return
+    let active = true
+    void desktopApi.scanApps().then((result) => {
+      if (!active) return
+      setInstalledApps(result)
+      setAppsScanned(true)
+    }).catch((error: unknown) => {
+      if (!active) return
+      const message = error instanceof Error ? error.message : 'App scan failed'
+      setAppScanError(message)
+    })
+    return () => { active = false }
+  }, [])
 
   useEffect(() => {
     if (!toast) return
@@ -201,6 +234,37 @@ function App() {
     }
   }
 
+  const launchApp = async (appId: string, historyId?: string) => {
+    const app = appCatalog.find((item) => item.id === appId)
+    if (!app || !window.rixa) {
+      notify('App launch is available only through the Windows desktop app.')
+      return
+    }
+    setLaunchingAppId(appId)
+    try {
+      const result = await window.rixa.launchApp(appId)
+      if (!result.ok) {
+        notify(result.message)
+        return
+      }
+      setTaskProposal((proposal) => {
+        if (!proposal || proposal.id !== historyId) return proposal
+        return { ...proposal, launchRequested: true }
+      })
+      if (historyId) {
+        setHistoryItems((items) => items.map((item) => item.id === historyId
+          ? { ...item, appName: app.name, status: 'Launch requested' }
+          : item))
+      }
+      notify(`${app.name}: ${result.message}`)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'App launch request failed'
+      notify(`Could not open ${app.name}: ${message}`)
+    } finally {
+      setLaunchingAppId('')
+    }
+  }
+
   const stopVoice = () => {
     intentionalStopRef.current = true
     if (restartTimerRef.current !== null) {
@@ -287,22 +351,22 @@ function App() {
   const submitRequest = () => {
     const text = request.trim()
     if (!text) return notify(language === 'ta' ? 'கோரிக்கையை எழுதவும்' : 'Enter a request first')
+    const id = crypto.randomUUID()
+    const proposal = createTaskProposal(text, id)
     setRecognized(text)
     setHistoryItems((items) => [{
-      id: crypto.randomUUID(),
+      id,
       request: text,
-      appName: 'Not selected',
+      appName: proposal.appId
+        ? appCatalog.find((item) => item.id === proposal.appId)?.name ?? 'Not selected'
+        : 'Not selected',
       status: 'Request received',
       createdAt: new Date().toISOString(),
     }, ...items])
+    setTaskProposal(proposal)
+    setScreen('tasks')
     setVoiceState('processing')
     window.setTimeout(() => setVoiceState('working'), 450)
-  }
-
-  const reviewAndRun = () => {
-    setReviewOpen(false)
-    setVoiceState('success')
-    notify(language === 'ta' ? 'டெமோ திட்டம் திறந்து உள்ளது — எந்த app-லும் செயல் செய்யப்படவில்லை' : 'Demo plan ready — no app action was executed')
   }
 
   const renderHome = () => (
@@ -374,11 +438,25 @@ function App() {
         </section>
 
         <section className="panel apps-panel">
-          <div className="panel-head"><div><span>Installed apps</span><small>Live system scan not run</small></div><button onClick={() => setScreen('apps')}>Manage</button></div>
+          <div className="panel-head"><div><span>Installed apps</span><small>{!window.rixa ? 'Windows desktop scan required' : appScanError ? 'Scan failed' : appsLoading || !appsScanned ? 'Scanning installed apps...' : 'Windows scan complete'}</small></div><button onClick={() => setScreen('apps')}>Manage</button></div>
           <div className="app-status-list">
-            {apps.slice(0, 4).map((app) => (
-              <div className="app-status" key={app.name}><div className="app-icon">{app.name[0]}</div><div><strong>{app.name}</strong><span>{app.status}</span></div><StatusPill status="Setup" tone="muted"/></div>
-            ))}
+            {appCatalog.slice(0, 4).map((app) => {
+              const detected = installedApps.find((item) => item.id === app.id)
+              const label = !window.rixa
+                ? 'Desktop app required'
+                : appScanError
+                  ? 'Scan failed'
+                  : appsLoading || !appsScanned
+                    ? 'Scanning...'
+                    : detected?.installed ? 'Installed' : 'Not detected'
+              return (
+                <div className="app-status" key={app.id}>
+                  <div className="app-icon">{app.name[0]}</div>
+                  <div><strong>{app.name}</strong><span>{label}</span></div>
+                  <StatusPill status={detected?.installed ? 'Launch' : '—'} tone={detected?.installed ? 'good' : 'muted'}/>
+                </div>
+              )
+            })}
           </div>
         </section>
       </aside>
@@ -387,40 +465,89 @@ function App() {
 
   const renderApps = () => (
     <section className="page">
-      <div className="page-heading"><div><span className="eyebrow">APP CONTROL</span><h2>Connected apps</h2></div><StatusPill status="Demo registry" tone="muted"/></div>
+      <div className="page-heading">
+        <div><span className="eyebrow">WINDOWS CONNECTORS</span><h2>Installed apps</h2></div>
+        <button className="secondary-button" disabled={appsLoading || !window.rixa} onClick={() => void refreshApps()}>
+          <RefreshCw size={15}/> {appsLoading ? 'Scanning...' : 'Rescan apps'}
+        </button>
+      </div>
+      <p className="connector-note">Live detection checks known Windows install paths and App Paths registry entries. Supported action today: open the app only.</p>
+      {!window.rixa && <div className="sync-notice">Live app detection and launch work in the installed Windows desktop app, not this browser preview.</div>}
+      {appScanError && <div className="sync-notice">App scan error: {appScanError}</div>}
       <div className="search-row"><Search size={17}/><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search apps..."/></div>
       <div className="apps-grid">
-        {apps.filter(a => a.name.toLowerCase().includes(search.toLowerCase())).map((app) => (
-          <article className="app-card glass" key={app.name}>
-            <div className="app-card-head"><div className="large-app-icon">{app.name.split(' ').map(s => s[0]).join('').slice(0, 2)}</div><StatusPill status={app.status} tone="muted"/></div>
+        {appCatalog.filter((item) => item.name.toLowerCase().includes(search.toLowerCase())).map((app) => {
+          const detected = installedApps.find((item) => item.id === app.id)
+          const isInstalled = detected?.installed ?? false
+          const status = !window.rixa
+            ? 'Desktop only'
+            : appScanError
+              ? 'Scan error'
+              : appsLoading || !appsScanned
+                ? 'Scanning'
+                : isInstalled ? 'Installed' : 'Not detected'
+          return (
+          <article className="app-card glass" key={app.id}>
+            <div className="app-card-head"><div className="large-app-icon">{app.name.split(' ').map(s => s[0]).join('').slice(0, 2)}</div><StatusPill status={status} tone={isInstalled ? 'good' : 'muted'}/></div>
             <h3>{app.name}</h3>
-            <p>Supported actions</p><b className="action-text">{app.actions}</b>
-            <div className="setup-guide"><ShieldCheck size={15}/><span>{app.setup}</span></div>
-            <button className="secondary-button" onClick={() => notify(`Setup guide: ${app.setup}`)}>Setup guide</button>
+            <p>Verified supported action</p><b className="action-text">{isInstalled ? 'Open app' : 'Not available until detected'}</b>
+            <div className="setup-guide"><ShieldCheck size={15}/><span>{isInstalled ? 'Executable detected on this PC.' : detected?.supported === false ? detected.setup : app.setup}</span></div>
+            <button
+              className={isInstalled ? 'primary-button' : 'secondary-button'}
+              disabled={!isInstalled || launchingAppId === app.id}
+              onClick={() => void launchApp(app.id)}
+            >
+              {launchingAppId === app.id ? 'Requesting...' : isInstalled ? 'Open app' : 'Not available'}
+            </button>
           </article>
-        ))}
+            )
+        })}
       </div>
     </section>
   )
 
-  const renderTasks = () => (
-    <section className="page">
-      <div className="page-heading"><div><span className="eyebrow">EXECUTION QUEUE</span><h2>Tasks</h2></div><button className="secondary-button" onClick={() => notify('No active task to stop')}><CircleStop size={16}/> Stop all</button></div>
-      <div className="task-layout">
-        <article className="task-card glass">
-          <div className="task-head"><StatusPill status="Review required" tone="warn"/><span>Demo · Just now</span></div>
-          <h3>Create a monthly sales report</h3>
-          <blockquote>“Open Excel and summarize this month's sales into a clear report.”</blockquote>
-          <div className="steps">
-            <h4>Proposed steps</h4>
-            {['Detect Microsoft Excel installation', 'Open a selected workbook', 'Create summary sheet', 'Review output before export'].map((step, i) => <div className="step" key={step}><span>{i + 1}</span><p>{step}</p>{i === 0 ? <StatusPill status="Not run" tone="muted"/> : null}</div>)}
-          </div>
-          <div className="task-actions"><button className="secondary-button" onClick={() => notify('Demo task cancelled')}><X size={15}/> Cancel</button><button className="primary-button" onClick={() => setReviewOpen(true)}>Review plan</button></div>
-        </article>
-        <aside className="task-detail panel"><h3>Execution details</h3><dl><div><dt>Target app</dt><dd>Microsoft Excel</dd></div><div><dt>Folder access</dt><dd>Not selected</dd></div><div><dt>Expected result</dt><dd>Summary workbook</dd></div><div><dt>Undo support</dt><dd>Connector dependent</dd></div></dl></aside>
-      </div>
-    </section>
-  )
+  const renderTasks = () => {
+    if (!taskProposal) {
+      return (
+        <section className="page">
+          <div className="page-heading"><div><span className="eyebrow">ACTION PLANNER</span><h2>Tasks</h2></div></div>
+          <div className="empty-tasks glass"><Zap size={22}/><h3>No pending request</h3><p>Speak or type a request on Home. RIXA AL will show only actions it can verify and safely run.</p><button className="secondary-button" onClick={() => setScreen('home')}>Go to Home</button></div>
+        </section>
+      )
+    }
+
+    const target = appCatalog.find((item) => item.id === taskProposal.appId)
+    const detected = installedApps.find((item) => item.id === taskProposal.appId)
+    const canLaunch = taskProposal.mode === 'launch' && Boolean(detected?.installed) && Boolean(window.rixa)
+    const planStatus = taskProposal.launchRequested ? 'Launch requested' : canLaunch ? 'Ready to launch' : 'Not executable'
+
+    return (
+      <section className="page">
+        <div className="page-heading"><div><span className="eyebrow">ACTION PLANNER</span><h2>Review request</h2></div><StatusPill status={planStatus} tone={canLaunch ? 'good' : 'warn'}/></div>
+        <div className="task-layout">
+          <article className="task-card glass">
+            <div className="task-head"><StatusPill status={taskProposal.mode === 'launch' ? 'Allowlisted action' : 'Unsupported action'} tone={taskProposal.mode === 'launch' ? 'good' : 'warn'}/><span>Request · just now</span></div>
+            <h3>{target ? target.name : 'Request received'}</h3>
+            <blockquote>{taskProposal.request}</blockquote>
+            <div className="steps">
+              <h4>Plan</h4>
+              <div className="step"><span>1</span><p>{target ? `Match request to ${target.name}` : 'Check supported app actions'}</p><StatusPill status="Ready" tone="good"/></div>
+              <div className="step"><span>2</span><p>{taskProposal.mode === 'launch' ? (detected?.installed ? 'Confirm installed executable' : 'App is not detected on this PC') : 'No approved connector action is available'}</p></div>
+              <div className="step"><span>3</span><p>{taskProposal.mode === 'launch' ? 'Send a launch request to Windows' : 'No app action will be executed'}</p></div>
+            </div>
+            <div className={`task-explanation ${canLaunch ? 'available' : ''}`}>{taskProposal.launchRequested ? 'Windows accepted the launch request. This confirms the request was sent, not that the app finished opening.' : canLaunch ? taskProposal.explanation : target && !detected?.installed ? detected?.setup ?? target.setup : taskProposal.explanation}</div>
+            <div className="task-actions">
+              <button className="secondary-button" onClick={() => { setTaskProposal(null); setScreen('home') }}><X size={15}/> Cancel</button>
+              {taskProposal.mode === 'launch' && <button className="primary-button" disabled={!canLaunch || launchingAppId === taskProposal.appId || taskProposal.launchRequested} onClick={() => taskProposal.appId && void launchApp(taskProposal.appId, taskProposal.id)}>
+                {launchingAppId === taskProposal.appId ? 'Opening...' : taskProposal.launchRequested ? 'Launch requested' : `Open ${target?.name ?? 'app'}`}
+              </button>}
+            </div>
+          </article>
+          <aside className="task-detail panel"><h3>Execution limits</h3><dl><div><dt>Target app</dt><dd>{target?.name ?? 'None matched'}</dd></div><div><dt>Installed status</dt><dd>{detected?.installed ? 'Detected' : detected?.supported === false ? 'Windows desktop required' : appsScanned ? 'Not detected' : 'Scan pending'}</dd></div><div><dt>Supported action</dt><dd>{taskProposal.mode === 'launch' ? 'Open app only' : 'None for this request'}</dd></div><div><dt>File changes</dt><dd>Not supported; nothing changed</dd></div></dl></aside>
+        </div>
+      </section>
+    )
+  }
 
   const renderHistory = () => {
     const visibleHistory = historyItems.filter((item) =>
@@ -499,7 +626,6 @@ function App() {
           {screen === 'settings' && renderSettings()}
         </div>
       </main>
-      {reviewOpen && <div className="modal-backdrop" role="presentation" onMouseDown={(e) => e.target === e.currentTarget && setReviewOpen(false)}><motion.div className="review-modal" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} role="dialog" aria-modal="true" aria-labelledby="review-title"><div className="modal-icon"><ShieldCheck size={22}/></div><h2 id="review-title">Review before running</h2><p>This plan may create or overwrite files. RIXA AL will not execute it until you approve the target app and folder access.</p><div className="review-summary"><div><span>Target</span><b>Microsoft Excel</b></div><div><span>Access</span><b>Folder not selected</b></div><div><span>Action</span><b>Demo plan only</b></div></div><div className="modal-actions"><button className="secondary-button" onClick={() => setReviewOpen(false)}>Cancel</button><button className="primary-button" onClick={reviewAndRun}>Approve demo run</button></div></motion.div></div>}
       {toast && <motion.div className="toast" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>{toast}</motion.div>}
     </div>
   )

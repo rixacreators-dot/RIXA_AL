@@ -11,6 +11,8 @@ ipcRenderer.on('rixa:auth-callback', (_event, url) => {
 contextBridge.exposeInMainWorld('rixa', {
   getAppInfo: () => ipcRenderer.invoke('rixa:get-app-info'),
   openExternal: (url) => ipcRenderer.invoke('rixa:open-external', url),
+  scanApps: () => ipcRenderer.invoke('rixa:scan-apps'),
+  launchApp: (appId) => ipcRenderer.invoke('rixa:launch-app', appId),
   onAuthCallback: (callback) => {
     authListeners.add(callback)
     if (pendingAuthUrl) {

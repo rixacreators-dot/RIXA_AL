@@ -6,8 +6,10 @@
   "main": "electron/main.mjs",
   "scripts": {
     "dev": "concurrently -k \"vite\" \"wait-on http://localhost:5173 && electron .\"",
+    "dev:web": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
+    "test": "node --test electron/appConnectors.test.mjs src/lib/taskPlanner.test.mjs",
     "preview": "vite preview",
     "dist": "npm run build && electron-builder --win"
   },
