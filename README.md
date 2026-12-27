@@ -60,7 +60,7 @@ The Windows installer is created in `release\RIXA-AL-Setup-<version>.exe`.
 ## Supabase setup
 
 1. In the Supabase SQL Editor, run [`supabase/migrations/20261227000000_task_history.sql`](./supabase/migrations/20261227000000_task_history.sql). It creates a user-scoped `task_history` table with row-level security.
-2. In **Authentication → URL Configuration → Redirect URLs**, allow `rixaal://auth/callback`.
+2. In **Authentication → URL Configuration → Redirect URLs**, allow both `rixaal://auth/callback` and `https://rixa-al.vercel.app`.
 3. Enable email sign-in in **Authentication → Providers → Email**.
 4. Copy `.env.example` to `.env.local` and set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` to the project's URL and publishable key. Never use a service-role key in this desktop app.
 5. Restart `npm run dev` (or rebuild the installer after setting environment values).
