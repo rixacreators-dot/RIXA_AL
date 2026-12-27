@@ -69,6 +69,7 @@ function App() {
   const [appsLoading, setAppsLoading] = useState(false)
   const [appScanError, setAppScanError] = useState('')
   const [launchingAppId, setLaunchingAppId] = useState('')
+  const [sceneCreating, setSceneCreating] = useState(false)
   const [user, setUser] = useState<User | null>(null)
   const [email, setEmail] = useState('')
   const [magicLinkSent, setMagicLinkSent] = useState(false)
@@ -262,6 +263,38 @@ function App() {
       notify(`Could not open ${app.name}: ${message}`)
     } finally {
       setLaunchingAppId('')
+    }
+  }
+
+  const createBlenderHomeScene = async (historyId: string) => {
+    if (!window.rixa) {
+      notify('Blender scene generation requires the Windows desktop app.')
+      return
+    }
+    setSceneCreating(true)
+    try {
+      const result = await window.rixa.createBlenderHomeScene()
+      if (result.cancelled) {
+        notify('Scene creation cancelled. No file was created.')
+        return
+      }
+      if (!result.ok) {
+        notify(result.message)
+        return
+      }
+      setTaskProposal((proposal) => proposal?.id === historyId
+        ? { ...proposal, sceneCreated: true, resultFileName: result.fileName }
+        : proposal)
+      setHistoryItems((items) => items.map((item) => item.id === historyId
+        ? { ...item, appName: 'Blender', status: `Scene created: ${result.fileName ?? '.blend'}` }
+        : item))
+      setVoiceState('success')
+      notify(result.message)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Blender scene generation failed'
+      notify(`Could not create Blender scene: ${message}`)
+    } finally {
+      setSceneCreating(false)
     }
   }
 
@@ -490,7 +523,7 @@ function App() {
           <article className="app-card glass" key={app.id}>
             <div className="app-card-head"><div className="large-app-icon">{app.name.split(' ').map(s => s[0]).join('').slice(0, 2)}</div><StatusPill status={status} tone={isInstalled ? 'good' : 'muted'}/></div>
             <h3>{app.name}</h3>
-            <p>Verified supported action</p><b className="action-text">{isInstalled ? 'Open app' : 'Not available until detected'}</b>
+            <p>Verified supported action</p><b className="action-text">{isInstalled ? (app.id === 'blender' ? 'Open app · Create starter home scene' : 'Open app') : 'Not available until detected'}</b>
             <div className="setup-guide"><ShieldCheck size={15}/><span>{isInstalled ? 'Executable detected on this PC.' : detected?.supported === false ? detected.setup : app.setup}</span></div>
             <button
               className={isInstalled ? 'primary-button' : 'secondary-button'}
@@ -519,31 +552,73 @@ function App() {
     const target = appCatalog.find((item) => item.id === taskProposal.appId)
     const detected = installedApps.find((item) => item.id === taskProposal.appId)
     const canLaunch = taskProposal.mode === 'launch' && Boolean(detected?.installed) && Boolean(window.rixa)
-    const planStatus = taskProposal.launchRequested ? 'Launch requested' : canLaunch ? 'Ready to launch' : 'Not executable'
+    const canCreateScene = taskProposal.mode === 'create-blender-home'
+      && Boolean(detected?.installed)
+      && Boolean(window.rixa)
+    const actionCompleted = Boolean(taskProposal.launchRequested || taskProposal.sceneCreated)
+    const actionAvailable = canLaunch || canCreateScene
+    const appScanPending = Boolean(window.rixa) && !appsScanned && !appScanError
+    const planStatus = taskProposal.sceneCreated
+      ? 'Scene created'
+      : taskProposal.launchRequested
+        ? 'Launch requested'
+        : actionAvailable ? 'Ready to run' : appScanPending ? 'Checking app' : 'Not executable'
 
     return (
       <section className="page">
-        <div className="page-heading"><div><span className="eyebrow">ACTION PLANNER</span><h2>Review request</h2></div><StatusPill status={planStatus} tone={canLaunch ? 'good' : 'warn'}/></div>
+        <div className="page-heading"><div><span className="eyebrow">ACTION PLANNER</span><h2>Review request</h2></div><StatusPill status={planStatus} tone={actionAvailable || actionCompleted ? 'good' : 'warn'}/></div>
         <div className="task-layout">
           <article className="task-card glass">
-            <div className="task-head"><StatusPill status={taskProposal.mode === 'launch' ? 'Allowlisted action' : 'Unsupported action'} tone={taskProposal.mode === 'launch' ? 'good' : 'warn'}/><span>Request · just now</span></div>
-            <h3>{target ? target.name : 'Request received'}</h3>
+            <div className="task-head"><StatusPill status={taskProposal.mode === 'create-blender-home' ? 'Blender scene preset' : taskProposal.mode === 'launch' ? 'Allowlisted action' : 'Unsupported action'} tone={taskProposal.mode !== 'unsupported' ? 'good' : 'warn'}/><span>Request · just now</span></div>
+            <h3>{taskProposal.mode === 'create-blender-home' ? 'Create a starter home scene' : target ? target.name : 'Request received'}</h3>
             <blockquote>{taskProposal.request}</blockquote>
             <div className="steps">
               <h4>Plan</h4>
-              <div className="step"><span>1</span><p>{target ? `Match request to ${target.name}` : 'Check supported app actions'}</p><StatusPill status="Ready" tone="good"/></div>
-              <div className="step"><span>2</span><p>{taskProposal.mode === 'launch' ? (detected?.installed ? 'Confirm installed executable' : 'App is not detected on this PC') : 'No approved connector action is available'}</p></div>
-              <div className="step"><span>3</span><p>{taskProposal.mode === 'launch' ? 'Send a launch request to Windows' : 'No app action will be executed'}</p></div>
+              {taskProposal.mode === 'create-blender-home' ? (
+                <>
+                  <div className="step"><span>1</span><p>Choose where to save the .blend project</p><StatusPill status="Review" tone="warn"/></div>
+                  <div className="step"><span>2</span><p>Build a starter house with procedural materials and textures</p></div>
+                  <div className="step"><span>3</span><p>Add lighting and camera, save, then verify the project file</p></div>
+                </>
+              ) : (
+                <>
+                  <div className="step"><span>1</span><p>{target ? `Match request to ${target.name}` : 'Check supported app actions'}</p><StatusPill status="Ready" tone="good"/></div>
+                  <div className="step"><span>2</span><p>{taskProposal.mode === 'launch' ? (detected?.installed ? 'Confirm installed executable' : 'App is not detected on this PC') : 'No approved connector action is available'}</p></div>
+                  <div className="step"><span>3</span><p>{taskProposal.mode === 'launch' ? 'Send a launch request to Windows' : 'No app action will be executed'}</p></div>
+                </>
+              )}
             </div>
-            <div className={`task-explanation ${canLaunch ? 'available' : ''}`}>{taskProposal.launchRequested ? 'Windows accepted the launch request. This confirms the request was sent, not that the app finished opening.' : canLaunch ? taskProposal.explanation : target && !detected?.installed ? detected?.setup ?? target.setup : taskProposal.explanation}</div>
+            <div className={`task-explanation ${actionAvailable || actionCompleted ? 'available' : ''}`}>
+              {taskProposal.sceneCreated
+                ? `Created ${taskProposal.resultFileName ?? 'the Blender project'}. Open it in Blender to inspect the scene.`
+                : taskProposal.launchRequested
+                  ? 'Windows accepted the launch request. This confirms the request was sent, not that the app finished opening.'
+                  : !window.rixa
+                    ? 'Use the Windows desktop app to scan installed applications and run this connector.'
+                    : appScanPending
+                      ? 'Checking whether Blender is installed...'
+                      : appScanError
+                        ? `App scan failed: ${appScanError}`
+                    : target && !detected?.installed
+                      ? detected?.setup ?? target.setup
+                      : taskProposal.explanation}
+            </div>
             <div className="task-actions">
-              <button className="secondary-button" onClick={() => { setTaskProposal(null); setScreen('home') }}><X size={15}/> Cancel</button>
+                  <button className="secondary-button" disabled={sceneCreating} onClick={() => { setTaskProposal(null); setScreen('home') }}><X size={15}/> Cancel</button>
               {taskProposal.mode === 'launch' && <button className="primary-button" disabled={!canLaunch || launchingAppId === taskProposal.appId || taskProposal.launchRequested} onClick={() => taskProposal.appId && void launchApp(taskProposal.appId, taskProposal.id)}>
                 {launchingAppId === taskProposal.appId ? 'Opening...' : taskProposal.launchRequested ? 'Launch requested' : `Open ${target?.name ?? 'app'}`}
               </button>}
+              {taskProposal.mode === 'create-blender-home' && <button className="primary-button" disabled={!canCreateScene || sceneCreating || taskProposal.sceneCreated} onClick={() => void createBlenderHomeScene(taskProposal.id)}>
+                {sceneCreating ? 'Creating scene...' : taskProposal.sceneCreated ? 'Scene created' : 'Choose location & create .blend'}
+              </button>}
             </div>
           </article>
-          <aside className="task-detail panel"><h3>Execution limits</h3><dl><div><dt>Target app</dt><dd>{target?.name ?? 'None matched'}</dd></div><div><dt>Installed status</dt><dd>{detected?.installed ? 'Detected' : detected?.supported === false ? 'Windows desktop required' : appsScanned ? 'Not detected' : 'Scan pending'}</dd></div><div><dt>Supported action</dt><dd>{taskProposal.mode === 'launch' ? 'Open app only' : 'None for this request'}</dd></div><div><dt>File changes</dt><dd>Not supported; nothing changed</dd></div></dl></aside>
+          <aside className="task-detail panel"><h3>Execution limits</h3><dl>
+            <div><dt>Target app</dt><dd>{target?.name ?? 'None matched'}</dd></div>
+            <div><dt>Installed status</dt><dd>{!window.rixa ? 'Windows desktop app required' : detected?.installed ? 'Detected' : detected?.supported === false ? 'Windows desktop required' : appScanError ? 'Scan failed' : appsScanned ? 'Not detected' : 'Scanning...'}</dd></div>
+            <div><dt>Supported action</dt><dd>{taskProposal.mode === 'launch' ? 'Open app only' : taskProposal.mode === 'create-blender-home' ? 'Generate starter .blend scene' : 'None for this request'}</dd></div>
+            <div><dt>File changes</dt><dd>{taskProposal.mode === 'create-blender-home' ? 'Creates a new file only after save confirmation' : 'Not supported; nothing changed'}</dd></div>
+          </dl></aside>
         </div>
       </section>
     )
@@ -617,7 +692,7 @@ function App() {
         <div className="sidebar-bottom"><button aria-label="Notifications"><Bell size={18}/><i/></button><div className="avatar">S</div></div>
       </aside>
       <main>
-        <header className="topbar"><div className="breadcrumb"><span>RIXA AL</span><ChevronRight size={14}/><b>{nav.find(n => n.id === screen)?.label}</b></div><div className="top-actions"><StatusPill status="Local mode" tone="good"/><button className="icon-button" aria-label="Mute"><Volume2 size={17}/></button></div></header>
+        <header className="topbar"><div className="breadcrumb"><span>RIXA AL</span><ChevronRight size={14}/><b>{nav.find(n => n.id === screen)?.label}</b></div><div className="top-actions"><StatusPill status={window.rixa ? 'Windows desktop' : 'Browser preview'} tone={window.rixa ? 'good' : 'muted'}/><button className="icon-button" aria-label="Mute"><Volume2 size={17}/></button></div></header>
         <div className="content">
           {screen === 'home' && renderHome()}
           {screen === 'apps' && renderApps()}

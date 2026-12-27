@@ -18,6 +18,15 @@ test('matches Tamil app-launch requests', () => {
   assert.equal(proposal.appId, 'excel')
 })
 
+test('plans the fixed Blender home-scene action for the reported request', () => {
+  const proposal = createTaskProposal(
+    'Open Blender Create a Home Model with Texture and lighting and camera',
+    'request-blender',
+  )
+  assert.equal(proposal.mode, 'create-blender-home')
+  assert.equal(proposal.appId, 'blender')
+})
+
 test('does not execute unsupported in-app or unknown requests', () => {
   assert.equal(createTaskProposal('Delete an Excel workbook', 'request-3').mode, 'unsupported')
   assert.equal(createTaskProposal('Open an unknown app', 'request-4').mode, 'unsupported')

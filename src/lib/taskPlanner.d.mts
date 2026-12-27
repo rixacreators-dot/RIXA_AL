@@ -1,10 +1,12 @@
 export interface TaskProposal {
   id: string
   request: string
-  mode: 'launch' | 'unsupported'
+  mode: 'launch' | 'create-blender-home' | 'unsupported'
   appId: string | null
   explanation: string
   launchRequested?: boolean
+  sceneCreated?: boolean
+  resultFileName?: string
 }
 
 export interface AppDefinition {

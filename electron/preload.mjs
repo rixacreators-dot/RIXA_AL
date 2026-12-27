@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('rixa', {
   openExternal: (url) => ipcRenderer.invoke('rixa:open-external', url),
   scanApps: () => ipcRenderer.invoke('rixa:scan-apps'),
   launchApp: (appId) => ipcRenderer.invoke('rixa:launch-app', appId),
+  createBlenderHomeScene: () => ipcRenderer.invoke('rixa:create-blender-home'),
   onAuthCallback: (callback) => {
     authListeners.add(callback)
     if (pendingAuthUrl) {

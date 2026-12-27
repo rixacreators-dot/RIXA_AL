@@ -15,13 +15,15 @@ A polished Windows desktop voice assistant prototype built with Electron, React,
 - Reduced-motion and basic keyboard/focus support
 - Local submitted-request history with optional, user-triggered Supabase sync
 - Supabase email magic-link sign-in and row-level-security migration
-- Windows-only detection and allowlisted app launch for Excel, PowerPoint, Photoshop, Premiere Pro, Unity, and CorelDRAW
+- Windows-only detection and allowlisted app launch for Excel, PowerPoint, Photoshop, Premiere Pro, Unity, Blender, and CorelDRAW
+- Blender home-scene starter generation with procedural materials, lights, and camera, saved to a user-selected `.blend` path after review
 - Fast local request matching for app-launch intents; unsupported requests are explicitly rejected instead of simulated
 
 ## Demo or setup-dependent features
 
 - Recent activity examples remain demo data and are never uploaded.
 - For Excel, PowerPoint, Photoshop, Premiere Pro, Unity, and CorelDRAW, only executable detection and opening the app are implemented. Editing documents, exporting, and other in-app automation are not implemented.
+- Blender scene generation uses a fixed starter-home template; it is not general-purpose 3D modeling from arbitrary instructions.
 - Live app detection/launch is available in the Windows Electron build, not the Vercel browser preview.
 - Ollama and whisper.cpp are setup targets, not active integrations.
 - Task history is stored in local browser storage, not SQLite.

@@ -1,4 +1,7 @@
-import { app, BrowserWindow, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { spawn } from 'node:child_process'
+import { rename, stat, unlink } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { findInstalledApp, scanInstalledApps } from './appConnectors.mjs'
@@ -89,6 +92,108 @@ ipcMain.handle('rixa:launch-app', async (_event, appId) => {
   if (error) return { ok: false, message: `Windows could not open the app: ${error}` }
   return { ok: true, message: 'Windows accepted the app launch request.' }
 })
+
+ipcMain.handle('rixa:create-blender-home', async () => {
+  const executable = await findInstalledApp('blender')
+  if (!executable) return { ok: false, cancelled: false, message: 'Blender was not detected on this computer.' }
+
+  const selection = await dialog.showSaveDialog(mainWindow, {
+    title: 'Save Blender home scene',
+    defaultPath: path.join(app.getPath('documents'), 'RIXA-Home-Scene.blend'),
+    buttonLabel: 'Create scene',
+    properties: ['showOverwriteConfirmation'],
+    filters: [{ name: 'Blender project', extensions: ['blend'] }],
+  })
+  if (selection.canceled || !selection.filePath) {
+    return { ok: false, cancelled: true, message: 'Scene creation cancelled.' }
+  }
+
+  if (path.extname(selection.filePath).toLowerCase() !== '.blend') {
+    return { ok: false, cancelled: false, message: 'Choose a filename ending in .blend.' }
+  }
+  const outputPath = selection.filePath
+  const stagingPath = path.join(
+    path.dirname(outputPath),
+    `.${path.basename(outputPath)}.rixa-${randomUUID()}.blend`,
+  )
+
+  let result
+  try {
+    await runBlenderHomeScene(executable, stagingPath)
+    const stagedOutput = await stat(stagingPath)
+    if (!stagedOutput.isFile() || stagedOutput.size < 1000) {
+      throw new Error('Blender finished without creating a valid project file.')
+    }
+    await rename(stagingPath, outputPath)
+    const output = await stat(outputPath)
+    if (!output.isFile() || output.size < 1000) throw new Error('The saved Blender project could not be verified.')
+    result = {
+      ok: true,
+      cancelled: false,
+      fileName: path.basename(outputPath),
+      message: 'Blender created and saved the starter home scene.',
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Blender scene generation failed.'
+    result = { ok: false, cancelled: false, message }
+  }
+
+  try {
+    await unlink(stagingPath)
+  } catch (error) {
+    if (error?.code !== 'ENOENT') {
+      console.error('Could not remove temporary Blender scene file', error)
+      result.message = `${result.message} Temporary-file cleanup failed: ${error.message}`
+    }
+  }
+  return result
+})
+
+function runBlenderHomeScene(executable, outputPath) {
+  return new Promise((resolve, reject) => {
+    const scriptPath = path.join(__dirname, 'blender-home-scene.py')
+    const childEnvironment = Object.fromEntries(
+      ['PATH', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA']
+        .filter((name) => process.env[name])
+        .map((name) => [name, process.env[name]]),
+    )
+    const blender = spawn(executable, [
+      '--background',
+      '--factory-startup',
+      '--python',
+      scriptPath,
+    ], {
+      env: { ...childEnvironment, RIXA_OUTPUT_FILE: outputPath },
+      windowsHide: true,
+      stdio: ['ignore', 'ignore', 'pipe'],
+    })
+
+    let stderr = ''
+    let timedOut = false
+    const timeout = setTimeout(() => {
+      timedOut = true
+      blender.kill()
+    }, 120000)
+    blender.stderr.setEncoding('utf8')
+    blender.stderr.on('data', (chunk) => {
+      stderr = `${stderr}${chunk}`.slice(-4000)
+    })
+    blender.once('error', (error) => {
+      clearTimeout(timeout)
+      reject(error)
+    })
+    blender.once('close', (code) => {
+      clearTimeout(timeout)
+      if (timedOut) {
+        reject(new Error('Blender scene generation timed out.'))
+      } else if (code !== 0) {
+        reject(new Error(stderr.trim() || `Blender exited with code ${code}.`))
+      } else {
+        resolve()
+      }
+    })
+  })
+}
 
 if (hasSingleInstanceLock) {
   app.whenReady().then(() => {

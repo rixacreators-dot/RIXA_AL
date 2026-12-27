@@ -42,6 +42,13 @@ const connectors = [
     setup: 'Install Unity Hub and a Unity Editor version.',
   },
   {
+    id: 'blender',
+    name: 'Blender',
+    registryNames: ['blender.exe'],
+    findCandidates: blenderCandidates,
+    setup: 'Install Blender for Windows.',
+  },
+  {
     id: 'coreldraw',
     name: 'CorelDRAW',
     registryNames: ['CorelDRW.exe'],
@@ -99,6 +106,24 @@ async function corelCandidates(env) {
         candidates.push(path.join(corelRoot, directory, 'Programs', 'CorelDRW.exe'))
       }
     }
+  }
+  return candidates
+}
+
+async function blenderCandidates(env) {
+  const candidates = []
+  const roots = [
+    ...programRoots(env),
+    env.LOCALAPPDATA ? path.join(env.LOCALAPPDATA, 'Programs') : null,
+  ].filter(Boolean)
+  for (const root of roots) {
+    const blenderRoot = path.join(root, 'Blender Foundation')
+    for (const directory of await safeDirectories(blenderRoot)) {
+      if (directory.toLowerCase().startsWith('blender')) {
+        candidates.push(path.join(blenderRoot, directory, 'blender.exe'))
+      }
+    }
+    candidates.push(path.join(blenderRoot, 'Blender', 'blender.exe'))
   }
   return candidates
 }

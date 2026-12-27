@@ -5,6 +5,12 @@ interface RixaAPI {
   openExternal: (url: string) => Promise<boolean>
   scanApps: () => Promise<DetectedApp[]>
   launchApp: (appId: string) => Promise<{ ok: boolean; message: string }>
+  createBlenderHomeScene: () => Promise<{
+    ok: boolean
+    cancelled: boolean
+    message: string
+    fileName?: string
+  }>
   onAuthCallback: (callback: (url: string) => void) => () => void
 }
 
