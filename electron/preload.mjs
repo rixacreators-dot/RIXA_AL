@@ -13,7 +13,10 @@ contextBridge.exposeInMainWorld('rixa', {
   openExternal: (url) => ipcRenderer.invoke('rixa:open-external', url),
   scanApps: () => ipcRenderer.invoke('rixa:scan-apps'),
   launchApp: (appId) => ipcRenderer.invoke('rixa:launch-app', appId),
+  ollamaModels: () => ipcRenderer.invoke('rixa:ollama-models'),
+  planBlenderScene: (request) => ipcRenderer.invoke('rixa:plan-blender-scene', request),
   createBlenderHomeScene: () => ipcRenderer.invoke('rixa:create-blender-home'),
+  createBlenderScene: (scenePlan) => ipcRenderer.invoke('rixa:create-blender-scene', scenePlan),
   onAuthCallback: (callback) => {
     authListeners.add(callback)
     if (pendingAuthUrl) {

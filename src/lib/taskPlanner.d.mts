@@ -1,12 +1,27 @@
 export interface TaskProposal {
   id: string
   request: string
-  mode: 'launch' | 'create-blender-home' | 'unsupported'
+  mode: 'launch' | 'create-blender-home' | 'create-blender-scene' | 'unsupported'
   appId: string | null
   explanation: string
   launchRequested?: boolean
   sceneCreated?: boolean
   resultFileName?: string
+  scenePlan?: BlenderScenePlan
+}
+
+export interface BlenderScenePlan {
+  title: string
+  objects: Array<{
+    name: string
+    shape: 'cube' | 'sphere' | 'cylinder' | 'cone' | 'torus' | 'plane'
+    position: [number, number, number]
+    dimensions: [number, number, number]
+    color: [number, number, number]
+    roughness: number
+  }>
+  camera: { position: [number, number, number]; lens: number }
+  light: { position: [number, number, number]; color: [number, number, number]; energy: number }
 }
 
 export interface AppDefinition {

@@ -5,13 +5,35 @@ interface RixaAPI {
   openExternal: (url: string) => Promise<boolean>
   scanApps: () => Promise<DetectedApp[]>
   launchApp: (appId: string) => Promise<{ ok: boolean; message: string }>
+  ollamaModels: () => Promise<{ ok: boolean; models: string[]; message?: string }>
+  planBlenderScene: (request: string) => Promise<BlenderScenePlan>
   createBlenderHomeScene: () => Promise<{
     ok: boolean
     cancelled: boolean
     message: string
     fileName?: string
   }>
+  createBlenderScene: (scenePlan: BlenderScenePlan) => Promise<{
+    ok: boolean
+    cancelled: boolean
+    message: string
+    fileName?: string
+  }>
   onAuthCallback: (callback: (url: string) => void) => () => void
+}
+
+interface BlenderScenePlan {
+  title: string
+  objects: Array<{
+    name: string
+    shape: 'cube' | 'sphere' | 'cylinder' | 'cone' | 'torus' | 'plane'
+    position: [number, number, number]
+    dimensions: [number, number, number]
+    color: [number, number, number]
+    roughness: number
+  }>
+  camera: { position: [number, number, number]; lens: number }
+  light: { position: [number, number, number]; color: [number, number, number]; energy: number }
 }
 
 interface DetectedApp {

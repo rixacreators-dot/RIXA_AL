@@ -1,10 +1,11 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { spawn } from 'node:child_process'
-import { rename, stat, unlink } from 'node:fs/promises'
+import { rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { findInstalledApp, scanInstalledApps } from './appConnectors.mjs'
+import { getOllamaModels, planBlenderScene, validateBlenderSceneSpec } from './blenderScene.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const protocolUrl = /^rixaal:\/\/auth\/callback(?:[/?#]|$)/i
@@ -93,13 +94,65 @@ ipcMain.handle('rixa:launch-app', async (_event, appId) => {
   return { ok: true, message: 'Windows accepted the app launch request.' }
 })
 
-ipcMain.handle('rixa:create-blender-home', async () => {
+ipcMain.handle('rixa:ollama-models', async () => {
+  try {
+    return { ok: true, models: await getOllamaModels() }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Could not connect to Ollama.'
+    return { ok: false, models: [], message }
+  }
+})
+
+ipcMain.handle('rixa:plan-blender-scene', async (_event, request) => planBlenderScene(request))
+
+ipcMain.handle('rixa:create-blender-home', async () => createBlenderFile({
+  scriptName: 'blender-home-scene.py',
+  title: 'Save Blender home scene',
+  defaultName: 'RIXA-Home-Scene.blend',
+  successMessage: 'Blender created and saved the starter home scene.',
+}))
+
+ipcMain.handle('rixa:create-blender-scene', async (_event, input) => {
+  const sceneSpec = validateBlenderSceneSpec(input)
+  const specPath = path.join(app.getPath('temp'), `rixa-scene-${randomUUID()}.json`)
+  let result
+  try {
+    await writeFile(specPath, JSON.stringify(sceneSpec), { flag: 'wx' })
+    result = await createBlenderFile({
+      scriptName: 'blender-scene.py',
+      title: 'Save Blender scene',
+      defaultName: `${sceneSpec.title.replace(/[<>:"/\\|?*]/g, '-').slice(0, 70) || 'RIXA-Scene'}.blend`,
+      environment: { RIXA_SCENE_SPEC: specPath },
+    })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Blender scene generation failed.'
+    result = { ok: false, cancelled: false, message }
+  }
+
+  try {
+    await unlink(specPath)
+  } catch (error) {
+    if (error?.code !== 'ENOENT') {
+      console.error('Could not remove temporary Blender scene plan', error)
+      result.message = `${result.message} Temporary-plan cleanup failed: ${error.message}`
+    }
+  }
+  return result
+})
+
+async function createBlenderFile({
+  scriptName,
+  title,
+  defaultName,
+  environment = {},
+  successMessage = 'Blender created and saved the scene.',
+}) {
   const executable = await findInstalledApp('blender')
   if (!executable) return { ok: false, cancelled: false, message: 'Blender was not detected on this computer.' }
 
   const selection = await dialog.showSaveDialog(mainWindow, {
-    title: 'Save Blender home scene',
-    defaultPath: path.join(app.getPath('documents'), 'RIXA-Home-Scene.blend'),
+    title,
+    defaultPath: path.join(app.getPath('documents'), defaultName),
     buttonLabel: 'Create scene',
     properties: ['showOverwriteConfirmation'],
     filters: [{ name: 'Blender project', extensions: ['blend'] }],
@@ -119,7 +172,7 @@ ipcMain.handle('rixa:create-blender-home', async () => {
 
   let result
   try {
-    await runBlenderHomeScene(executable, stagingPath)
+    await runBlenderScript(executable, scriptName, stagingPath, environment)
     const stagedOutput = await stat(stagingPath)
     if (!stagedOutput.isFile() || stagedOutput.size < 1000) {
       throw new Error('Blender finished without creating a valid project file.')
@@ -131,7 +184,7 @@ ipcMain.handle('rixa:create-blender-home', async () => {
       ok: true,
       cancelled: false,
       fileName: path.basename(outputPath),
-      message: 'Blender created and saved the starter home scene.',
+      message: successMessage,
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Blender scene generation failed.'
@@ -147,11 +200,11 @@ ipcMain.handle('rixa:create-blender-home', async () => {
     }
   }
   return result
-})
+}
 
-function runBlenderHomeScene(executable, outputPath) {
+function runBlenderScript(executable, scriptName, outputPath, additionalEnvironment) {
   return new Promise((resolve, reject) => {
-    const scriptPath = path.join(__dirname, 'blender-home-scene.py')
+    const scriptPath = path.join(__dirname, scriptName)
     const childEnvironment = Object.fromEntries(
       ['PATH', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA']
         .filter((name) => process.env[name])
@@ -163,7 +216,7 @@ function runBlenderHomeScene(executable, outputPath) {
       '--python',
       scriptPath,
     ], {
-      env: { ...childEnvironment, RIXA_OUTPUT_FILE: outputPath },
+      env: { ...childEnvironment, ...additionalEnvironment, RIXA_OUTPUT_FILE: outputPath },
       windowsHide: true,
       stdio: ['ignore', 'ignore', 'pipe'],
     })

@@ -62,7 +62,6 @@ function App() {
   const [recognized, setRecognized] = useState('')
   const [taskProposal, setTaskProposal] = useState<TaskProposal | null>(null)
   const [search, setSearch] = useState('')
-  const [offline, setOffline] = useState(false)
   const [toast, setToast] = useState('')
   const [installedApps, setInstalledApps] = useState<DetectedApp[]>([])
   const [appsScanned, setAppsScanned] = useState(false)
@@ -70,6 +69,10 @@ function App() {
   const [appScanError, setAppScanError] = useState('')
   const [launchingAppId, setLaunchingAppId] = useState('')
   const [sceneCreating, setSceneCreating] = useState(false)
+  const [scenePlanning, setScenePlanning] = useState(false)
+  const [ollamaChecking, setOllamaChecking] = useState(false)
+  const [ollamaModels, setOllamaModels] = useState<string[]>([])
+  const [ollamaStatus, setOllamaStatus] = useState('')
   const [user, setUser] = useState<User | null>(null)
   const [email, setEmail] = useState('')
   const [magicLinkSent, setMagicLinkSent] = useState(false)
@@ -292,6 +295,82 @@ function App() {
       notify(result.message)
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Blender scene generation failed'
+      notify(`Could not create Blender scene: ${message}`)
+    } finally {
+      setSceneCreating(false)
+    }
+  }
+
+  const checkOllama = async () => {
+    if (!window.rixa) {
+      setOllamaStatus('Ollama integration requires the Windows desktop app.')
+      return
+    }
+    setOllamaChecking(true)
+    try {
+      const result = await window.rixa.ollamaModels()
+      setOllamaModels(result.models)
+      setOllamaStatus(result.ok
+        ? result.models.length
+          ? `Connected · ${result.models.join(', ')}`
+          : 'Connected, but no local model is installed.'
+        : result.message ?? 'Could not connect to Ollama.')
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not check Ollama.'
+      setOllamaStatus(message)
+      notify(message)
+    } finally {
+      setOllamaChecking(false)
+    }
+  }
+
+  const planBlenderScene = async (historyId: string) => {
+    const proposal = taskProposal
+    if (!proposal || proposal.id !== historyId || !window.rixa) {
+      notify('Local scene planning is available in the Windows desktop app.')
+      return
+    }
+    setScenePlanning(true)
+    try {
+      const scenePlan = await window.rixa.planBlenderScene(proposal.request)
+      setTaskProposal((current) => current?.id === historyId ? { ...current, scenePlan } : current)
+      setVoiceState('success')
+      notify(`Local plan ready: ${scenePlan.objects.length} scene objects to review.`)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Local scene planning failed.'
+      notify(`Could not plan Blender scene: ${message}`)
+    } finally {
+      setScenePlanning(false)
+    }
+  }
+
+  const createBlenderScene = async (historyId: string) => {
+    const scenePlan = taskProposal?.id === historyId ? taskProposal.scenePlan : undefined
+    if (!scenePlan || !window.rixa) {
+      notify('Create a local scene plan first in the Windows desktop app.')
+      return
+    }
+    setSceneCreating(true)
+    try {
+      const result = await window.rixa.createBlenderScene(scenePlan)
+      if (result.cancelled) {
+        notify('Scene creation cancelled. No file was created.')
+        return
+      }
+      if (!result.ok) {
+        notify(result.message)
+        return
+      }
+      setTaskProposal((proposal) => proposal?.id === historyId
+        ? { ...proposal, sceneCreated: true, resultFileName: result.fileName }
+        : proposal)
+      setHistoryItems((items) => items.map((item) => item.id === historyId
+        ? { ...item, appName: 'Blender', status: `Scene created: ${result.fileName ?? '.blend'}` }
+        : item))
+      setVoiceState('success')
+      notify(result.message)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Blender scene generation failed.'
       notify(`Could not create Blender scene: ${message}`)
     } finally {
       setSceneCreating(false)
@@ -552,7 +631,8 @@ function App() {
     const target = appCatalog.find((item) => item.id === taskProposal.appId)
     const detected = installedApps.find((item) => item.id === taskProposal.appId)
     const canLaunch = taskProposal.mode === 'launch' && Boolean(detected?.installed) && Boolean(window.rixa)
-    const canCreateScene = taskProposal.mode === 'create-blender-home'
+    const canCreateScene = (taskProposal.mode === 'create-blender-home'
+      || (taskProposal.mode === 'create-blender-scene' && Boolean(taskProposal.scenePlan)))
       && Boolean(detected?.installed)
       && Boolean(window.rixa)
     const actionCompleted = Boolean(taskProposal.launchRequested || taskProposal.sceneCreated)
@@ -562,6 +642,10 @@ function App() {
       ? 'Scene created'
       : taskProposal.launchRequested
         ? 'Launch requested'
+        : taskProposal.mode === 'create-blender-scene' && taskProposal.scenePlan
+          ? 'Plan ready'
+          : taskProposal.mode === 'create-blender-scene' && !window.rixa
+            ? 'Desktop required'
         : actionAvailable ? 'Ready to run' : appScanPending ? 'Checking app' : 'Not executable'
 
     return (
@@ -569,8 +653,12 @@ function App() {
         <div className="page-heading"><div><span className="eyebrow">ACTION PLANNER</span><h2>Review request</h2></div><StatusPill status={planStatus} tone={actionAvailable || actionCompleted ? 'good' : 'warn'}/></div>
         <div className="task-layout">
           <article className="task-card glass">
-            <div className="task-head"><StatusPill status={taskProposal.mode === 'create-blender-home' ? 'Blender scene preset' : taskProposal.mode === 'launch' ? 'Allowlisted action' : 'Unsupported action'} tone={taskProposal.mode !== 'unsupported' ? 'good' : 'warn'}/><span>Request · just now</span></div>
-            <h3>{taskProposal.mode === 'create-blender-home' ? 'Create a starter home scene' : target ? target.name : 'Request received'}</h3>
+            <div className="task-head"><StatusPill status={taskProposal.mode === 'create-blender-home' ? 'Blender scene preset' : taskProposal.mode === 'create-blender-scene' ? 'Local AI scene plan' : taskProposal.mode === 'launch' ? 'Allowlisted action' : 'Unsupported action'} tone={taskProposal.mode !== 'unsupported' ? 'good' : 'warn'}/><span>Request · just now</span></div>
+            <h3>{taskProposal.mode === 'create-blender-home'
+              ? 'Create a starter home scene'
+              : taskProposal.mode === 'create-blender-scene'
+                ? taskProposal.scenePlan?.title ?? 'Plan a Blender scene'
+                : target ? target.name : 'Request received'}</h3>
             <blockquote>{taskProposal.request}</blockquote>
             <div className="steps">
               <h4>Plan</h4>
@@ -579,6 +667,12 @@ function App() {
                   <div className="step"><span>1</span><p>Choose where to save the .blend project</p><StatusPill status="Review" tone="warn"/></div>
                   <div className="step"><span>2</span><p>Build a starter house with procedural materials and textures</p></div>
                   <div className="step"><span>3</span><p>Add lighting and camera, save, then verify the project file</p></div>
+                </>
+              ) : taskProposal.mode === 'create-blender-scene' ? (
+                <>
+                  <div className="step"><span>1</span><p>Ask the local Ollama model for a constrained scene plan</p><StatusPill status="Local only" tone="muted"/></div>
+                  <div className="step"><span>2</span><p>{taskProposal.scenePlan ? `Review ${taskProposal.scenePlan.objects.length} validated scene objects` : 'Review the proposed shapes and colors before creation'}</p></div>
+                  <div className="step"><span>3</span><p>Choose a save location; create and verify the .blend project</p></div>
                 </>
               ) : (
                 <>
@@ -593,6 +687,14 @@ function App() {
                 ? `Created ${taskProposal.resultFileName ?? 'the Blender project'}. Open it in Blender to inspect the scene.`
                 : taskProposal.launchRequested
                   ? 'Windows accepted the launch request. This confirms the request was sent, not that the app finished opening.'
+                  : taskProposal.mode === 'create-blender-scene' && !window.rixa
+                    ? 'Use the Windows desktop app. The browser preview cannot access local Ollama or Blender.'
+                    : taskProposal.mode === 'create-blender-scene' && !taskProposal.scenePlan
+                      ? 'Plan this request with Ollama running locally. No Blender action happens until you review the plan and choose a save location.'
+                      : taskProposal.mode === 'create-blender-scene' && !detected?.installed
+                        ? detected?.setup ?? 'Install Blender before creating the scene.'
+                        : taskProposal.mode === 'create-blender-scene'
+                          ? 'Review the generated scene objects, then choose a save location to create the .blend file.'
                   : !window.rixa
                     ? 'Use the Windows desktop app to scan installed applications and run this connector.'
                     : appScanPending
@@ -603,12 +705,31 @@ function App() {
                       ? detected?.setup ?? target.setup
                       : taskProposal.explanation}
             </div>
+            {taskProposal.mode === 'create-blender-scene' && taskProposal.scenePlan && (
+              <div className="steps">
+                <h4>Proposed objects · {taskProposal.scenePlan.objects.length}</h4>
+                {taskProposal.scenePlan.objects.map((item, index) => (
+                  <div className="step" key={`${item.name}-${index}`}>
+                      <span>{index + 1}</span>
+                      <p>{item.name} · {item.shape}</p>
+                      <StatusPill status={`Roughness ${item.roughness}`} tone="muted"/>
+                  </div>
+                ))}
+                <div className="step"><span>+</span><p>One camera and one area light</p></div>
+              </div>
+            )}
             <div className="task-actions">
-                  <button className="secondary-button" disabled={sceneCreating} onClick={() => { setTaskProposal(null); setScreen('home') }}><X size={15}/> Cancel</button>
+              <button className="secondary-button" disabled={sceneCreating || scenePlanning} onClick={() => { setTaskProposal(null); setScreen('home') }}><X size={15}/> Cancel</button>
               {taskProposal.mode === 'launch' && <button className="primary-button" disabled={!canLaunch || launchingAppId === taskProposal.appId || taskProposal.launchRequested} onClick={() => taskProposal.appId && void launchApp(taskProposal.appId, taskProposal.id)}>
                 {launchingAppId === taskProposal.appId ? 'Opening...' : taskProposal.launchRequested ? 'Launch requested' : `Open ${target?.name ?? 'app'}`}
               </button>}
               {taskProposal.mode === 'create-blender-home' && <button className="primary-button" disabled={!canCreateScene || sceneCreating || taskProposal.sceneCreated} onClick={() => void createBlenderHomeScene(taskProposal.id)}>
+                {sceneCreating ? 'Creating scene...' : taskProposal.sceneCreated ? 'Scene created' : 'Choose location & create .blend'}
+              </button>}
+              {taskProposal.mode === 'create-blender-scene' && !taskProposal.scenePlan && <button className="primary-button" disabled={!window.rixa || scenePlanning} onClick={() => void planBlenderScene(taskProposal.id)}>
+                {scenePlanning ? 'Planning locally...' : 'Plan with local AI'}
+              </button>}
+              {taskProposal.mode === 'create-blender-scene' && taskProposal.scenePlan && <button className="primary-button" disabled={!canCreateScene || sceneCreating || taskProposal.sceneCreated} onClick={() => void createBlenderScene(taskProposal.id)}>
                 {sceneCreating ? 'Creating scene...' : taskProposal.sceneCreated ? 'Scene created' : 'Choose location & create .blend'}
               </button>}
             </div>
@@ -616,8 +737,8 @@ function App() {
           <aside className="task-detail panel"><h3>Execution limits</h3><dl>
             <div><dt>Target app</dt><dd>{target?.name ?? 'None matched'}</dd></div>
             <div><dt>Installed status</dt><dd>{!window.rixa ? 'Windows desktop app required' : detected?.installed ? 'Detected' : detected?.supported === false ? 'Windows desktop required' : appScanError ? 'Scan failed' : appsScanned ? 'Not detected' : 'Scanning...'}</dd></div>
-            <div><dt>Supported action</dt><dd>{taskProposal.mode === 'launch' ? 'Open app only' : taskProposal.mode === 'create-blender-home' ? 'Generate starter .blend scene' : 'None for this request'}</dd></div>
-            <div><dt>File changes</dt><dd>{taskProposal.mode === 'create-blender-home' ? 'Creates a new file only after save confirmation' : 'Not supported; nothing changed'}</dd></div>
+            <div><dt>Supported action</dt><dd>{taskProposal.mode === 'launch' ? 'Open app only' : taskProposal.mode === 'create-blender-home' ? 'Generate starter .blend scene' : taskProposal.mode === 'create-blender-scene' ? 'Generate scenes from validated primitive shapes' : 'None for this request'}</dd></div>
+            <div><dt>File changes</dt><dd>{taskProposal.mode === 'create-blender-home' || taskProposal.mode === 'create-blender-scene' ? 'Creates a new file only after you choose a save location' : 'Not supported; nothing changed'}</dd></div>
           </dl></aside>
         </div>
       </section>
@@ -678,7 +799,18 @@ function App() {
             {!user && <small className="sync-footnote">Sign in first. SQL migration and the `rixaal://auth/callback` redirect must be configured in Supabase.</small>}
           </section>
           <section className="settings-card glass"><h3><ShieldCheck size={18}/> Privacy & storage</h3><p>Task history is stored on this device. Cloud sync requires sign-in and your explicit opt-in.</p><label className="toggle-row"><span><strong>Save task history</strong><small>Stored locally</small></span><input type="checkbox" defaultChecked/><i/></label></section>
-          <section className="settings-card glass"><h3><Zap size={18}/> Offline integrations</h3><p>Optional setup for local, no-API-key assistance.</p><button className="setup-row" onClick={() => setOffline(!offline)}><span><strong>Ollama</strong><small>{offline ? 'Demo status: offline' : 'Not connected · setup required'}</small></span><ChevronRight size={16}/></button><button className="setup-row" onClick={() => notify('whisper.cpp setup guide is not included in this demo')}><span><strong>whisper.cpp</strong><small>Optional offline speech engine</small></span><ChevronRight size={16}/></button></section>
+          <section className="settings-card glass">
+            <h3><Sparkles size={18}/> Local AI · Ollama</h3>
+            <p>Blender scene plans are generated on this computer. RIXA sends the request only to the local Ollama service.</p>
+            <div className="sync-notice">{ollamaStatus || (ollamaModels.length
+              ? `Available models: ${ollamaModels.join(', ')}`
+              : 'Not checked yet. Check the local Ollama connection.')}</div>
+            <button className="secondary-button" disabled={!window.rixa || ollamaChecking} onClick={() => void checkOllama()}>
+              {ollamaChecking ? 'Checking...' : 'Check Ollama connection'}
+            </button>
+            <small className="sync-footnote">If Ollama is not installed, install it, then run <code>ollama pull qwen2.5:3b</code>. Keep Ollama running while planning.</small>
+            <button className="setup-row" onClick={() => notify('whisper.cpp setup is optional; browser speech input remains available.')}><span><strong>whisper.cpp</strong><small>Optional offline speech engine</small></span><ChevronRight size={16}/></button>
+          </section>
         </div>
       </div>
     </section>

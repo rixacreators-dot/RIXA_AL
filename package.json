@@ -9,7 +9,7 @@
     "dev:web": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
-    "test": "node --test electron/appConnectors.test.mjs src/lib/taskPlanner.test.mjs",
+    "test": "node --test electron/appConnectors.test.mjs electron/blenderScene.test.mjs src/lib/taskPlanner.test.mjs",
     "preview": "vite preview",
     "dist": "npm run build && electron-builder --win"
   },

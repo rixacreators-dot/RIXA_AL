@@ -27,6 +27,18 @@ test('plans the fixed Blender home-scene action for the reported request', () =>
   assert.equal(proposal.appId, 'blender')
 })
 
+test('routes other Blender creation requests through the local scene planner', () => {
+  const proposal = createTaskProposal('Create a low-poly lantern in Blender', 'request-scene')
+  assert.equal(proposal.mode, 'create-blender-scene')
+  assert.equal(proposal.appId, 'blender')
+})
+
+test('routes Tamil Blender creation requests through the local scene planner', () => {
+  const proposal = createTaskProposal('Blender-ல் ஒரு விளக்கு உருவாக்கு', 'request-scene-ta')
+  assert.equal(proposal.mode, 'create-blender-scene')
+  assert.equal(proposal.appId, 'blender')
+})
+
 test('does not execute unsupported in-app or unknown requests', () => {
   assert.equal(createTaskProposal('Delete an Excel workbook', 'request-3').mode, 'unsupported')
   assert.equal(createTaskProposal('Open an unknown app', 'request-4').mode, 'unsupported')

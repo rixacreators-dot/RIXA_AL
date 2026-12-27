@@ -17,15 +17,17 @@ A polished Windows desktop voice assistant prototype built with Electron, React,
 - Supabase email magic-link sign-in and row-level-security migration
 - Windows-only detection and allowlisted app launch for Excel, PowerPoint, Photoshop, Premiere Pro, Unity, Blender, and CorelDRAW
 - Blender home-scene starter generation with procedural materials, lights, and camera, saved to a user-selected `.blend` path after review
+- Local Ollama scene planning for Blender, using validated primitive/material/camera/light data and a fixed trusted generator script
 - Fast local request matching for app-launch intents; unsupported requests are explicitly rejected instead of simulated
 
 ## Demo or setup-dependent features
 
 - Recent activity examples remain demo data and are never uploaded.
 - For Excel, PowerPoint, Photoshop, Premiere Pro, Unity, and CorelDRAW, only executable detection and opening the app are implemented. Editing documents, exporting, and other in-app automation are not implemented.
-- Blender scene generation uses a fixed starter-home template; it is not general-purpose 3D modeling from arbitrary instructions.
+- Blender's local planner can create constrained scenes from cubes, spheres, cylinders, cones, tori, and planes. It is not general-purpose modeling and cannot perform every Blender operation.
+- Ollama scene planning requires the Ollama Windows app and at least one downloaded local model. RIXA uses the first model reported by the local Ollama service. The browser preview cannot access Ollama or Blender.
 - Live app detection/launch is available in the Windows Electron build, not the Vercel browser preview.
-- Ollama and whisper.cpp are setup targets, not active integrations.
+- whisper.cpp is a setup target, not an active integration.
 - Task history is stored in local browser storage, not SQLite.
 - Supabase sync requires the SQL migration and the custom redirect URL below. Sync is off by default and requires a signed-in user plus an explicit sync action.
 
@@ -43,6 +45,14 @@ npm run dev
 ```
 
 The Vite UI is available at `http://localhost:5173`. Electron opens automatically after Vite is ready.
+
+For free local Blender scene planning, install and start Ollama, then download a model:
+
+```powershell
+ollama pull qwen2.5:3b
+```
+
+In RIXA AL, open **Settings → Local AI · Ollama** and choose **Check Ollama connection**. Submit a Blender creation request, choose **Plan with local AI**, review the proposed objects, and then choose a save location to create the `.blend` file. Only validated scene data reaches the bundled Blender script; model-generated code is never executed.
 
 To run only the browser UI:
 

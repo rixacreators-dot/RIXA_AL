@@ -25,6 +25,8 @@ export function createTaskProposal(request, id) {
     || /திற|திறக்க|திறந்து/.test(request)
   const requestsHomeScene = /\b(create|make|build|generate)\b/i.test(request)
     && /\b(home|house|home model|house model)\b/i.test(request)
+  const requestsScene = /\b(create|make|build|design|generate|model)\b/i.test(request)
+    || /உருவாக்க|செய்|செய்ய|வடிவமை/.test(request)
 
   if (app?.id === 'blender' && requestsHomeScene) {
     return {
@@ -33,6 +35,16 @@ export function createTaskProposal(request, id) {
       mode: 'create-blender-home',
       appId: app.id,
       explanation: 'Create a starter Blender scene with a home model, materials, lighting, and camera.',
+    }
+  }
+
+  if (app?.id === 'blender' && requestsScene) {
+    return {
+      id,
+      request,
+      mode: 'create-blender-scene',
+      appId: app.id,
+      explanation: 'Ask the local model for a constrained Blender scene plan, review it, then save a .blend file.',
     }
   }
 
