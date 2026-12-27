@@ -23,7 +23,9 @@
       "package.json"
     ],
     "win": {
-      "target": ["nsis"],
+      "target": [
+        "nsis"
+      ],
       "artifactName": "RIXA-AL-Setup-${version}.${ext}"
     },
     "nsis": {
@@ -32,6 +34,7 @@
     }
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.121.0",
     "lucide-react": "^1.96.0",
     "motion": "^15.0.3",
     "react": "^19.3.1",

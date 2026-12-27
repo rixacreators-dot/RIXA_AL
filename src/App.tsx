@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { motion } from 'motion/react'
+import { supabaseConfigured } from './lib/supabase'
 import {
   AppWindow, Bell, ChevronRight, CircleStop, Clock3, History, Home, Languages,
   Mic, MicOff, Search, Settings, ShieldCheck, Sparkles, Square,
@@ -298,7 +299,7 @@ function App() {
         <div className="settings-content">
           <section className="settings-card glass"><h3><Languages size={18}/> Language & region</h3><p>Choose the language used for labels and speech recognition.</p><div className="segmented"><button className={language === 'en' ? 'active' : ''} onClick={() => setLanguage('en')}>English</button><button className={language === 'ta' ? 'active' : ''} onClick={() => setLanguage('ta')}>தமிழ்</button></div></section>
           <section className="settings-card glass"><h3><Mic size={18}/> Voice input</h3><p>Web Speech API is used first. No raw audio is saved by default.</p><label className="toggle-row"><span><strong>Microphone access</strong><small>Use browser speech recognition</small></span><input type="checkbox" defaultChecked/><i/></label></section>
-          <section className="settings-card glass"><h3><ShieldCheck size={18}/> Privacy & storage</h3><p>Your data stays on this device unless a future connector explicitly asks for sync.</p><label className="toggle-row"><span><strong>Optional cloud sync</strong><small>Disabled</small></span><input type="checkbox" checked={false} readOnly/><i/></label><label className="toggle-row"><span><strong>Save task history</strong><small>Stored locally</small></span><input type="checkbox" defaultChecked/><i/></label></section>
+          <section className="settings-card glass"><h3><ShieldCheck size={18}/> Privacy & storage</h3><p>Your data stays on this device unless you enable a sync connector.</p><label className="toggle-row"><span><strong>Supabase connection</strong><small>{supabaseConfigured ? 'Configured · sync disabled' : 'Not configured'}</small></span><input type="checkbox" checked={false} readOnly/><i/></label><label className="toggle-row"><span><strong>Save task history</strong><small>Stored locally</small></span><input type="checkbox" defaultChecked/><i/></label></section>
           <section className="settings-card glass"><h3><Zap size={18}/> Offline integrations</h3><p>Optional setup for local, no-API-key assistance.</p><button className="setup-row" onClick={() => setOffline(!offline)}><span><strong>Ollama</strong><small>{offline ? 'Demo status: offline' : 'Not connected · setup required'}</small></span><ChevronRight size={16}/></button><button className="setup-row" onClick={() => notify('whisper.cpp setup guide is not included in this demo')}><span><strong>whisper.cpp</strong><small>Optional offline speech engine</small></span><ChevronRight size={16}/></button></section>
         </div>
       </div>
